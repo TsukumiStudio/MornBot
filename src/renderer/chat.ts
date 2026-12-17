@@ -30,3 +30,10 @@ export function canUseGemini(
   // ホストでは通常の会話に限り、送信時に有料 API の有効化を確認できる。
   return key && (enabled || (!remote && kind === "chat"));
 }
+
+export function matchesSearch(label: string, query: string) {
+  return label
+    .normalize("NFKC")
+    .toLowerCase()
+    .includes(query.trim().normalize("NFKC").toLowerCase());
+}

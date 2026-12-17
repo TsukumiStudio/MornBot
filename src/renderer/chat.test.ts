@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Card, Message } from "../api";
-import { canReply, conversation, canUseGemini } from "./chat";
+import { canReply, conversation, canUseGemini, matchesSearch } from "./chat";
 
 const question: Card = {
   id: 7,
@@ -54,4 +54,12 @@ it("有料 API の有効化を送信時に確認できるのはホストの会�
   expect(canUseGemini({ key: true, enabled: true }, true, "dispatch")).toBe(
     true,
   );
+});
+
+it("エージェントとタブは全角・半角、英字の大小と前後の空白を区別せずに探せる", () => {
+  expect(matchesSearch("MornBot", "  ｍＯｒＮ  ")).toBe(true);
+  expect(matchesSearch("イラスト制作 Claude Code", "ｲﾗｽﾄ")).toBe(true);
+  expect(matchesSearch("制作 Codex", " ＣＯＤＥＸ ")).toBe(true);
+  expect(matchesSearch("企画相談", "   ")).toBe(true);
+  expect(matchesSearch("制作 Codex", "Claude")).toBe(false);
 });

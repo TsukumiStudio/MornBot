@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { ref, nextTick, onMounted, computed } from "vue";
+import { ref, nextTick, onMounted, onUnmounted, computed } from "vue";
 import {
   ArrowUp,
   ChevronDown,
   ArrowRight,
   Search,
   RefreshCw,
-  MessagesSquare,
+  MessageSquareText,
+  ChevronRight,
   Wallet,
   Plus,
   Reply,
@@ -24,7 +25,7 @@ import { PushNotifications } from "@capacitor/push-notifications";
 import { Capacitor } from "@capacitor/core";
 import { Haptics } from "@capacitor/haptics";
 import ChatLog from "./ChatLog.vue";
-import { canReply, canUseGemini } from "./chat";
+import { canReply, canUseGemini, matchesSearch } from "./chat";
 import type { Snapshot, Action } from "../api";
 import {
   api,
@@ -51,12 +52,24 @@ const state = ref<Snapshot>(),
   editor = ref<HTMLTextAreaElement>(),
   replyId = ref<number>();
 const page = ref("chat"),
-  menu = ref(false),
   mode = ref("default"),
   fresh = ref(false),
   apiKey = ref(""),
   photo = ref(""),
   file = ref<HTMLInputElement>();
+const narrowScreen = matchMedia("(max-width: 760px)");
+const narrow = ref(narrowScreen.matches);
+const drawer = ref<HTMLDialogElement>();
+function resizeMenu() {
+  narrow.value = narrowScreen.matches;
+}
+narrowScreen.addEventListener("change", resizeMenu);
+onUnmounted(() => narrowScreen.removeEventListener("change", resizeMenu));
+
+function navigate(to: string) {
+  if (narrow.value) drawer.value?.close();
+  page.value = to;
+}
 const agentDialog = ref<HTMLDialogElement>();
 const agentName = ref("");
 async function createAgent() {
@@ -165,10 +178,8 @@ async function savePrompt() {
 const pending = computed(
   () => state.value?.cards.filter((c) => !c.answer) ?? [],
 );
-const visible = computed(() =>
-  state.value?.bots.filter((b) =>
-    b.toLowerCase().includes(query.value.toLowerCase()),
-  ),
+const visible = computed(
+  () => state.value?.bots.filter((b) => matchesSearch(b, query.value)) ?? [],
 );
 const drafts = new Map<string, { text: string; reply?: number }>();
 const replying = computed(() =>
@@ -280,8 +291,7 @@ function storeKey() {
   void act({ kind: "saveKey", text });
 }
 function open(b: string) {
-  menu.value = false;
-  page.value = "chat";
+  navigate("chat");
   if (b === bot.value) log.value?.bottom();
   void load(b);
 }
@@ -402,7 +412,7 @@ onMounted(async () => {
     <button @click="unlock">ロックを解除</button>
   </div>
   <div class="gate" v-else-if="!connected">
-    <img :src="'./icon.png'" width="76" />
+    <img src="/morn.svg" width="72" height="72" alt="" />
     <h1>別の Mac に接続</h1>
     <p>
       両方の端末で Tailscale を起動し、相手の Mac
@@ -410,12 +420,15 @@ onMounted(async () => {
     </p>
     <label
       ><input
+        aria-label="Mac の Tailscale IPv4"
+        inputmode="decimal"
+        spellcheck="false"
         placeholder="Mac の Tailscale IPv4"
         v-model="host"
         @keydown.enter="connect"
     /></label>
     <button class="primary" @click="connect">Mac に接続</button>
-    <p>{{ code }}</p>
+    <p v-if="code" role="status">{{ code }}</p>
     <button
       v-if="cached()"
       @click="
@@ -434,92 +447,119 @@ onMounted(async () => {
     @dragover.prevent
     @drop.prevent="attach($event.dataTransfer?.files[0])"
   >
-    <aside :class="{ shown: menu }">
-      <h2>
-        <img :src="'./icon.png'" width="30" /> MornBot
+    <component
+      :is="narrow ? 'dialog' : 'div'"
+      class="rail"
+      ref="drawer"
+      aria-label="メニュー"
+      @click.self="narrow && drawer?.close()"
+    >
+      <aside>
+        <h2>
+          <img src="/morn.svg" alt="" width="36" height="36" />MornBot
+          <button
+            v-if="narrow"
+            class="iconButton"
+            aria-label="メニューを閉じる"
+            @click="drawer?.close()"
+          >
+            <X :size="20" />
+          </button>
+        </h2>
+        <label v-if="state.bots.length > 1" class="search">
+          <Search :size="17" />
+          <input
+            v-model="query"
+            type="search"
+            aria-label="エージェントを検索"
+            placeholder="エージェントを検索"
+          />
+        </label>
+        <div class="navHeading">
+          <h4>
+            チャット <span>{{ visible.length }}</span>
+          </h4>
+          <button
+            v-if="!offline && state.agentPrompt"
+            aria-label="エージェントを追加"
+            title="エージェントを追加"
+            :disabled="busy"
+            @click="
+              agentName = '';
+              error = '';
+              agentDialog?.showModal();
+            "
+          >
+            <Plus :size="16" />追加
+          </button>
+        </div>
+        <nav aria-label="チャット">
+          <button
+            v-for="b in visible"
+            :key="b"
+            :disabled="busy"
+            :title="b"
+            :aria-current="page === 'chat' && bot === b ? 'page' : undefined"
+            @click="open(b)"
+          >
+            <MessageSquareText :size="17" />
+            <span>{{ b }}</span>
+            <MessageCircleQuestion
+              v-if="state.pending.includes(b)"
+              role="img"
+              aria-label="未回答あり"
+              :size="17"
+            />
+          </button>
+          <small v-if="!visible.length" role="status"
+            >該当するエージェントはありません</small
+          >
+        </nav>
         <button
-          class="compact"
-          aria-label="メニューを閉じる"
-          @click="menu = false"
+          :aria-current="page === 'settings' ? 'page' : undefined"
+          @click="navigate('settings')"
         >
-          <ChevronLeft />
+          <Settings :size="18" />設定
         </button>
-      </h2>
-      <label
-        ><Search :size="17" /><input
-          v-model="query"
-          aria-label="エージェントを検索"
-          placeholder="エージェントを検索"
-      /></label>
-      <h4>
-        チャット <span>{{ state.bots.length }}</span>
-      </h4>
-      <nav>
         <button
-          v-for="b in visible"
-          :key="b"
-          :disabled="busy"
-          :aria-current="page === 'chat' && bot === b ? 'page' : undefined"
-          :class="{ active: page === 'chat' && bot === b }"
-          @click="open(b)"
+          class="usage"
+          :aria-current="page === 'usage' ? 'page' : undefined"
+          aria-label="今月の利用額"
+          @click="navigate('usage')"
         >
-          <MessagesSquare :size="17" /><span>{{ b }}</span
-          ><i v-if="state.pending.includes(b)" aria-label="未回答あり"
-            ><MessageCircleQuestion :size="17"
-          /></i>
+          <span
+            ><Wallet :size="16" />今月の利用額<ChevronRight :size="16"
+          /></span>
+          <span
+            ><strong>${{ (state.month / 1e6).toFixed(4) }}</strong> / $70</span
+          >
+          <progress :value="state.month" max="70000000" />
+          <small>{{ state.calls.toLocaleString("ja-JP") }} 回の呼び出し</small>
         </button>
-        <small v-if="!visible?.length">該当するエージェントがありません</small>
-      </nav>
-      <button
-        v-if="!offline && state.agentPrompt"
-        :disabled="busy"
-        @click="
-          agentName = '';
-          error = '';
-          agentDialog?.showModal();
-        "
-      >
-        <Plus :size="17" />エージェントを追加
-      </button>
-      <button
-        :class="{ active: page === 'settings' }"
-        @click="
-          page = 'settings';
-          menu = false;
-        "
-      >
-        <Settings :size="17" />設定
-      </button>
-      <button
-        class="usage"
-        :class="{ active: page === 'usage' }"
-        aria-label="今月の利用額"
-        @click="
-          page = 'usage';
-          menu = false;
-        "
-      >
-        <span><Wallet :size="16" />今月の利用額</span>
-        <span
-          ><strong>${{ (state.month / 1e6).toFixed(4) }}</strong> / $70</span
-        >
-        <progress :value="state.month" max="70000000" />
-        <small>{{ state.calls }} 回の呼び出し</small>
-      </button>
-    </aside>
+      </aside>
+    </component>
     <main>
       <header>
         <button
-          class="compact"
+          v-if="narrow"
+          class="iconButton"
           aria-label="メニューを開く"
-          @click="menu = true"
+          @click="drawer?.showModal()"
         >
-          <Menu /></button
-        ><button v-if="page !== 'chat'" @click="page = 'chat'">
-          <ChevronLeft :size="18" />戻る
+          <Menu :size="21" />
+        </button>
+        <button
+          v-if="page !== 'chat'"
+          class="iconButton"
+          aria-label="チャットに戻る"
+          title="チャットに戻る"
+          @click="page = 'chat'"
+        >
+          <ChevronLeft :size="20" />
         </button>
         <div class="identity">
-          <b>{{ bot }}</b>
+          <b v-if="page === 'chat'" :title="bot">{{ bot }}</b>
+          <h2 v-else>{{ page === "usage" ? "利用額" : "設定" }}</h2>
           <div class="status" role="status">
             {{
               offline
@@ -529,7 +569,9 @@ onMounted(async () => {
                   : state.unconfirmed
                     ? "受付未確認"
                     : state.running
-                      ? "作業中"
+                      ? narrow && state.binding
+                        ? "作業中 · " + state.binding.name
+                        : "作業中"
                       : state.thinking
                         ? "返信中…"
                         : ""
@@ -537,20 +579,30 @@ onMounted(async () => {
           </div>
         </div>
         <button
-          class="promptButton tabButton"
+          class="tabButton"
           :disabled="busy || state.running"
-          v-if="page === 'chat' && !offline && state.agentPrompt"
+          v-if="
+            page === 'chat' &&
+            !offline &&
+            state.agentPrompt &&
+            !(narrow && state.running)
+          "
           @click="editTab"
           aria-label="mdeck タブの割り当て"
-          title="mdeck タブの割り当て"
+          :title="
+            state.binding
+              ? state.binding.name + (state.connected ? '' : '（未接続）')
+              : 'mdeck タブの割り当て'
+          "
         >
           <PanelsTopLeft :size="17" /><span>{{
             state.binding
               ? state.connected
                 ? state.binding.name
-                : state.binding.name + "（未接続）"
+                : "未接続 · " + state.binding.name
               : "タブを割り当て"
-          }}</span>
+          }}</span
+          ><ChevronDown :size="15" />
         </button>
         <button
           v-if="state.running && !state.unconfirmed && !offline"
@@ -573,6 +625,7 @@ onMounted(async () => {
         </button>
         <button
           v-if="!offline"
+          class="iconButton"
           title="更新"
           aria-label="更新"
           :disabled="busy"
@@ -842,7 +895,6 @@ onMounted(async () => {
       </dialog>
       <div v-if="error" role="alert">{{ error }}</div>
       <section v-if="page === 'settings'" class="panel">
-        <h2>設定</h2>
         <div v-if="client" class="row">
           <button v-if="Capacitor.getPlatform() === 'ios'" @click="enablePush">
             通知を登録
@@ -920,7 +972,6 @@ onMounted(async () => {
         </template>
       </section>
       <section v-else-if="page === 'usage'" class="panel">
-        <h2>利用額</h2>
         <p>概算・予約分を含む　日額上限 $3 ／ 月額上限 $70</p>
         <div class="tableWrap">
           <table>
