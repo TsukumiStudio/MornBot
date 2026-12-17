@@ -2,7 +2,7 @@
   "name": "mornbot",
   "productName": "MornBot",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "main": "out/main/index.js",
   "engines": {
@@ -13,15 +13,17 @@
     "build": "vue-tsc --noEmit && electron-vite build",
     "start": "electron-vite preview",
     "test": "vitest run",
-    "pack": "npm run build && electron-builder --mac --dir",
+    "pack": "npm run check && node scripts/release-mac.mjs",
     "mobile": "npm run build && cap sync",
     "windows": "npm run build && electron-builder --win nsis",
     "lint": "eslint src",
     "check": "npm run lint && npm test && npm run build",
-    "format": "prettier --write src"
+    "format": "prettier --write src",
+    "verify:mac": "node scripts/release-mac.mjs --verify"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.7.1",
+    "@electron/osx-sign": "1.3.3",
     "@types/js-yaml": "^4.0.9",
     "@types/markdown-it": "^14.2.0",
     "@types/node": "^24.19.5",
