@@ -25,6 +25,7 @@ import { PushNotifications } from "@capacitor/push-notifications";
 import { Capacitor } from "@capacitor/core";
 import { Haptics } from "@capacitor/haptics";
 import ChatLog from "./ChatLog.vue";
+import TabPicker from "./TabPicker.vue";
 import { canReply, canUseGemini, matchesSearch } from "./chat";
 import type { Snapshot, Action } from "../api";
 import {
@@ -81,76 +82,24 @@ async function createAgent() {
   query.value = "";
   open(name);
 }
-const tabDialog = ref<HTMLDialogElement>();
-const tabMode = ref("none"),
-  tabId = ref(""),
-  tabVersion = ref(""),
-  tabName = ref(""),
-  cwd = ref(""),
-  runner = ref("codex");
-const listing = ref(false);
-const tabStates: Record<string, string> = {
-  idle: "待機中",
-  done: "完了",
-  working: "作業中",
-  starting: "起動中",
-  waiting: "回答待ち",
-  blocked: "確認待ち",
-  auth_required: "ログイン待ち",
-};
-const tabModes = [
-  { value: "existing", label: "既存タブ" },
-  { value: "new", label: "新規作成" },
-  { value: "none", label: "割り当てなし" },
-];
-const tabChanged = computed(
-  () => tabMode.value !== "existing" || tabId.value !== tabVersion.value,
-);
-async function editTab() {
+const picking = ref(false);
+const listing = ref<"loading" | "failed">();
+function editTab() {
+  picking.value = true;
+  refreshTabs();
+}
+function refreshTabs() {
   error.value = "";
-  tabVersion.value = tabId.value = state.value?.binding?.tab ?? "";
-  tabMode.value = "existing";
-  tabName.value = /^\d+$/.test(bot.value)
-    ? ("Tab-" + bot.value).slice(0, 32)
-    : bot.value.slice(0, 32);
-  cwd.value = "";
-  tabDialog.value?.showModal();
-  await refreshTabs();
-  await nextTick();
-  tabDialog.value
-    ?.querySelector(".tabList input:checked")
-    ?.scrollIntoView({ block: "nearest" });
+  listing.value = "loading";
+  void load();
 }
-async function refreshTabs() {
-  listing.value = true;
-  try {
-    await load(bot.value, true);
-  } finally {
-    listing.value = false;
-  }
-}
-async function assignTab() {
+async function assignTab(action: Action) {
   if (busy.value || offline.value) return;
-  const version = tabVersion.value;
-  await act(
-    tabMode.value === "new"
-      ? {
-          kind: "createTab",
-          version,
-          text: tabName.value,
-          cwd: cwd.value,
-          agent: runner.value,
-        }
-      : {
-          kind: "bindTab",
-          version,
-          tab: tabMode.value === "none" ? "" : tabId.value,
-        },
-  );
+  await act(action);
   if (!error.value) {
     mode.value = "default";
     fresh.value = false;
-    tabDialog.value?.close();
+    picking.value = false;
   }
 }
 const promptDialog = ref<HTMLDialogElement>();
@@ -229,12 +178,13 @@ function jumpToQuestion(id?: number) {
 }
 
 let generation = 0;
-async function load(name = bot.value, listTabs = false) {
+async function load(name = bot.value) {
   if (!connected.value || locked.value) return;
   const id = ++generation;
   try {
-    const result = await api.load(name, listTabs || !!tabDialog.value?.open);
+    const result = await api.load(name, picking.value);
     if (id !== generation) return;
+    listing.value = undefined;
     const switching = name !== bot.value;
     const previous = switching ? undefined : pending.value[0]?.id;
     if (switching) {
@@ -269,7 +219,9 @@ async function load(name = bot.value, listTabs = false) {
         replyId.value = latest.id;
     }
   } catch {
-    error.value = "接続を確認してください";
+    if (id !== generation) return;
+    if (picking.value) listing.value = "failed";
+    else error.value = "接続を確認してください";
   }
 }
 function changeHost() {
@@ -670,161 +622,20 @@ onMounted(async () => {
           </div>
         </form>
       </dialog>
-      <dialog
-        ref="tabDialog"
-        aria-labelledby="tabTitle"
-        class="promptDialog"
-        @cancel="busy && $event.preventDefault()"
-      >
-        <form @submit.prevent="assignTab">
-          <h2 id="tabTitle">
-            <PanelsTopLeft :size="21" />mdeck タブの割り当て
-          </h2>
-          <p>{{ bot }} の依頼先を選択します。変更しても会話履歴は残ります。</p>
-          <div class="segments" role="radiogroup" aria-label="割り当て">
-            <label v-for="item in tabModes" :key="item.value">
-              <input
-                type="radio"
-                name="tabMode"
-                :value="item.value"
-                v-model="tabMode"
-                :disabled="busy"
-              />
-              {{ item.label }}
-            </label>
-          </div>
-          <template v-if="tabMode === 'existing'">
-            <div class="tabListTitle">
-              <strong>タブ一覧</strong>
-              <button
-                type="button"
-                @click="refreshTabs"
-                :disabled="listing || busy"
-              >
-                <RefreshCw :size="15" />{{
-                  listing ? "読み込み中…" : "一覧を更新"
-                }}
-              </button>
-            </div>
-            <div
-              v-if="state.availableTabs?.length"
-              class="tabList"
-              role="radiogroup"
-              aria-label="既存タブ"
-              :aria-busy="listing"
-            >
-              <label v-for="t in state.availableTabs" :key="t.id">
-                <input
-                  type="radio"
-                  name="tab"
-                  v-model="tabId"
-                  :value="t.id"
-                  :disabled="busy || listing"
-                />
-                <span
-                  ><strong>{{ t.name }}</strong>
-                  <small
-                    >{{
-                      t.agent === "claude"
-                        ? "Claude Code"
-                        : t.agent === "codex"
-                          ? "Codex"
-                          : t.agent
-                    }}{{ t.id === tabVersion ? " · 割り当て中" : "" }}</small
-                  ></span
-                >
-                <small class="tabState">{{
-                  tabStates[t.state] ?? "状態不明"
-                }}</small>
-              </label>
-            </div>
-            <p v-else-if="!listing" role="status">
-              {{
-                state.availableTabs
-                  ? "割り当て可能なタブがありません。"
-                  : "ホストで mdeck を起動してください。"
-              }}
-            </p>
-          </template>
-          <p v-else-if="tabMode === 'none'">
-            {{
-              state.binding
-                ? "「" +
-                  state.binding.name +
-                  "」を閉じずに割り当てを解除します。"
-                : "現在、タブは割り当てられていません。"
-            }}
-          </p>
-          <template v-if="tabMode === 'new'">
-            <label
-              >タブ名<input required maxlength="32" v-model="tabName"
-            /></label>
-            <label
-              >実行環境<select v-model="runner">
-                <option value="codex">Codex</option>
-                <option value="claude">Claude Code</option>
-              </select></label
-            >
-            <label
-              >作業フォルダ<input
-                v-model="cwd"
-                placeholder="~/git/プロジェクト名"
-            /></label>
-            <small
-              >ホストの Mac
-              にあるフォルダを指定してください。空欄ならホームで起動します。新規タブの自動承認はオンです。</small
-            >
-          </template>
-          <p
-            class="warning"
-            v-if="
-              state.binding &&
-              tabChanged &&
-              pending.some(
-                (c) =>
-                  c.kind === 'dispatch' ||
-                  (c.kind === 'operation' && c.prompt.startsWith('mdeck_')),
-              )
-            "
-          >
-            変更すると、承認待ちのタブ依頼は取り消されます。
-          </p>
-          <div role="alert" v-if="error">{{ error }}</div>
-          <div class="row actions">
-            <button
-              type="button"
-              class="cancel"
-              :disabled="busy"
-              @click="tabDialog?.close()"
-            >
-              キャンセル
-            </button>
-            <button
-              class="primary"
-              :disabled="
-                busy ||
-                state.running ||
-                (tabMode === 'existing'
-                  ? listing ||
-                    !tabId ||
-                    tabId === tabVersion ||
-                    !state.availableTabs?.some((t) => t.id === tabId)
-                  : tabMode === 'none'
-                    ? !tabVersion
-                    : !tabName.trim())
-              "
-            >
-              {{
-                tabMode === "new"
-                  ? "作成して割り当て"
-                  : tabMode === "none"
-                    ? "割り当てを解除"
-                    : "割り当てる"
-              }}
-            </button>
-          </div>
-        </form>
-      </dialog>
+      <TabPicker
+        v-if="picking"
+        :state="state"
+        :bot="bot"
+        :busy="busy"
+        :listing="listing"
+        :error="error"
+        @refresh="refreshTabs"
+        @assign="assignTab"
+        @close="
+          picking = false;
+          error = '';
+        "
+      />
       <dialog
         class="promptDialog"
         ref="promptDialog"
