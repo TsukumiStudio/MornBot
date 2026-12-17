@@ -1,0 +1,111 @@
+import { randomUUID } from "node:crypto";
+import { Deck, question, safe } from "./deck";
+import { Store } from "./store";
+export class Jobs {
+  locks = new Set<string>();
+  constructor(
+    public s: Store,
+    public d: Deck,
+  ) {}
+  async exclusive(b: string, fn: () => Promise<void>) {
+    if (this.locks.has(b)) throw Error("処理中");
+    this.locks.add(b);
+    try {
+      await fn();
+    } finally {
+      this.locks.delete(b);
+    }
+  }
+  async start(b: string, text: string, fresh = false) {
+    const t = await this.d.owned(b);
+    if (!safe(text) || this.s.one("SELECT bot FROM jobs WHERE bot=?", b))
+      throw Error("送信不可");
+    const rid = randomUUID();
+    this.s.run("INSERT INTO jobs VALUES(?,?,?,NULL,'sending')", b, t.id, rid);
+    try {
+      const seq = await this.d.dispatch(b, t.id, text, rid, fresh);
+      this.s.run("UPDATE jobs SET seq=?,state='working' WHERE bot=?", seq, b);
+      this.s.add(b, text, "user");
+      await this.poll(b, 400).catch(() => {});
+    } catch {
+      this.s.run("UPDATE jobs SET state='unknown' WHERE bot=?", b);
+      this.s.add(
+        b,
+        "【停止】受付を確認できません。タブを確認し、追跡を解除してください。",
+      );
+    }
+  }
+  async poll(b: string, timeout?: number) {
+    const j = this.s.one("SELECT * FROM jobs WHERE bot=?", b);
+    if (!j?.seq) return;
+    await this.d.owned(b, j.tab);
+    const r = await this.d.call("get_answer", {
+      tab: j.tab,
+      timeout_ms: timeout,
+    });
+    if (r.tab?.id !== j.tab || r.tab?.owner !== b) return;
+    if (r.state === "auth_required") {
+      if (j.state !== r.state)
+        this.s.add(
+          b,
+          "【質問】mdeck 側でログインしてください。認証情報は入力しないでください。",
+        );
+    } else if (r.options?.length || ["waiting", "blocked"].includes(r.state)) {
+      const q = question(r);
+      this.s.ask(b, "choice", q.prompt, q.options, { rid: j.rid, ...q });
+    } else if (r.state === "done" && r.seq === j.seq) {
+      this.finish(b, "【完了】" + (r.answer || "完了しました"));
+      return;
+    } else if (r.seq > j.seq) {
+      this.finish(b, "【停止】回答番号が変わったため転記を中止しました");
+      return;
+    }
+    this.s.run("UPDATE jobs SET state=? WHERE bot=?", r.state ?? "working", b);
+  }
+  finish(b: string, msg: string) {
+    this.s.run("DELETE FROM jobs WHERE bot=?", b);
+    this.s.run(
+      "UPDATE cards SET answer='終了' WHERE bot=? AND kind='choice' AND answer IS NULL",
+      b,
+    );
+    this.s.add(b, msg);
+  }
+  async stop(b: string) {
+    const j = this.s.one("SELECT * FROM jobs WHERE bot=?", b);
+    if (!j?.seq) throw Error();
+    const tab = await this.d.owned(b, j.tab);
+    const r = await this.d.call("get_answer", { tab: tab.id });
+    if (
+      r.seq !== j.seq - 1 ||
+      !["working", "waiting", "blocked"].includes(r.state)
+    )
+      throw Error();
+    await this.d.call("press_keys", { tab: tab.id, keys: "\u001b" });
+    this.finish(b, "【停止】対象タブに Esc を送りました");
+  }
+  async choose(b: string, data: any, n: number, text: string) {
+    const j = this.s.one("SELECT * FROM jobs WHERE bot=?", b);
+    if (!j || j.rid !== data.rid) throw Error();
+    const { id: tab } = await this.d.owned(b, j.tab);
+    const r = await this.d.call("get_answer", { tab });
+    const q = question(r);
+    if (
+      r.seq !== j.seq - 1 ||
+      JSON.stringify({ rid: j.rid, ...q }) !== JSON.stringify(data) ||
+      !["waiting", "blocked"].includes(r.state)
+    )
+      throw Error();
+    if (n >= 0 && Number.isInteger(q.numbers[n]))
+      await this.d.call("choose", { tab, n: q.numbers[n], wait: false });
+    else if (
+      n === -1 &&
+      safe(text) &&
+      !/[\r\n]/.test(text) &&
+      !q.options.length &&
+      r.state === "waiting"
+    ) {
+      await this.d.call("press_keys", { tab, keys: text });
+      await this.d.call("press_keys", { tab, keys: "\r" });
+    } else throw Error();
+  }
+}

@@ -3,6 +3,20 @@ export interface Message {
   text: string;
   time: number;
 }
+export interface Card {
+  id: number;
+  bot: string;
+  prompt: string;
+  options: string[];
+  answer: string | null;
+  kind: string;
+}
+export interface Routine {
+  id: number;
+  cron: string;
+  prompt: string;
+  paused: number;
+}
 export interface Snapshot {
   bots: string[];
   tabs: number | null;
@@ -10,10 +24,35 @@ export interface Snapshot {
   messages: Message[];
   month: number;
   calls: number;
+  cards: Card[];
+  routines: Routine[];
+  usage: {
+    bot: string;
+    model: string;
+    day: number;
+    month: number;
+    tokens: number;
+  }[];
+  running: boolean;
+  paused: boolean;
+  connected: boolean;
+  remote: boolean;
+  model: string;
+  pending: string[];
+}
+export interface Action {
+  kind: string;
+  text?: string;
+  id?: number;
+  n?: number;
+  cron?: string;
+  mode?: string;
+  fresh?: boolean;
 }
 export interface Api {
   load: (bot: string, importOwners?: boolean) => Promise<Snapshot>;
-  send: (bot: string, text: string) => Promise<string>;
+  act: (bot: string, action: Action) => Promise<string>;
+  changed: (callback: () => void) => void;
 }
 declare global {
   interface Window {
