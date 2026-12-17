@@ -297,6 +297,9 @@ it("エージェントはタブ無しで作成し、任意の1タブを排他的
   const bind = { kind: "bindTab", tab: "x", version: "" };
   await rt.act(b, bind);
   expect((await rt.deck.owned(b)).id).toBe("x");
+  await expect(
+    rt.act(b, { kind: "dispatch", text: "調査", tab: "y" }),
+  ).rejects.toThrow();
   await expect(rt.act("B", bind)).rejects.toThrow();
   await expect(rt.act(b, { ...bind, tab: "y" })).rejects.toThrow();
   await rt.tool(b, { name: "mdeck_send", args: { text: "調査" } }, 0);

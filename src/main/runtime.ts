@@ -24,8 +24,6 @@ const valid = (s: string) =>
 const modes = ["standard", "flex", "batch"];
 type Bot = {
   name: string;
-  cwd?: string;
-  agent?: string;
   model?: string;
   mode?: string;
   role?: string;
@@ -73,7 +71,9 @@ export class Runtime {
       !Array.isArray(cfg.bots) ||
       !cfg.bots.every(
         (b: Bot) =>
-          valid(b.name) && (!b.model || [flash, pro].includes(b.model)),
+          valid(b.name) &&
+          (b.role === undefined || typeof b.role === "string") &&
+          (!b.model || [flash, pro].includes(b.model)),
       )
     )
       throw Error();
@@ -165,17 +165,18 @@ export class Runtime {
           !["codex", "claude"].includes(a.agent ?? "")
         )
           throw Error();
+        const owner = [...b].length <= 32 && !/^\d+$/.test(b) ? b : name;
         t = (
           await this.deck.call("open_tab", {
             name,
-            owner: b,
+            owner,
             cwd,
             agent: a.agent,
             auto_yes: true,
             wait: false,
           })
         ).tab;
-        if (!t?.id || t.owner !== b) throw Error();
+        if (!t?.id || t.owner !== owner) throw Error();
       } else if (a.kind === "bindTab" && a.tab) {
         t = (await this.deck.list()).find((t) => t.id === a.tab);
         if (!t || !eligible(t)) throw Error();
@@ -584,7 +585,12 @@ export class Runtime {
       await this.jobs.exclusive(b, () => this.jobs.poll(b));
   }
   async event(e: any) {
-    if (!relevant(e) || typeof e.tab?.id !== "string") return;
+    if (
+      !relevant(e) ||
+      typeof e.tab?.id !== "string" ||
+      (e.tab.owner != null && typeof e.tab.owner !== "string")
+    )
+      return;
     const j = this.s.one(
       "SELECT j.bot FROM jobs j JOIN bindings x ON j.bot=x.bot AND j.tab=x.tab WHERE j.tab=? AND x.owner=?",
       e.tab.id,
@@ -641,7 +647,12 @@ export class Runtime {
       return this.infer(b, text, a.mode, a.image, true);
     }
     return this.jobs.exclusive(b, async () => {
-      if (a.kind === "dispatch" && safe(a.text ?? "") && a.text!.length <= 4000)
+      if (
+        a.kind === "dispatch" &&
+        a.tab === this.s.binding(b)?.tab &&
+        safe(a.text ?? "") &&
+        a.text!.length <= 4000
+      )
         return this.jobs.start(b, text, a.fresh);
       if (
         ["upsert_routine", "delete_routine", "pause_routine"].includes(a.kind)

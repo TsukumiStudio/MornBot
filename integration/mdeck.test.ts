@@ -60,7 +60,11 @@ it.skipIf(
       await rt.act(owner, { kind: "bindTab", tab: tab.id, version: "" });
       const t = await rt.deck.owned(owner);
       expect(t.state).toBe("idle");
-      await rt.act(owner, { kind: "dispatch", text: "接続を確認" });
+      await rt.act(owner, {
+        kind: "dispatch",
+        tab: tab.id,
+        text: "接続を確認",
+      });
       expect(db.one("select seq from jobs")?.seq).toBe(1);
       await hook("Stop");
       await expect

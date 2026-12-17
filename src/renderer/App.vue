@@ -85,7 +85,9 @@ async function editTab() {
   error.value = "";
   tabVersion.value = tabId.value = state.value?.binding?.tab ?? "";
   tabMode.value = tabId.value ? "existing" : "none";
-  tabName.value = bot.value.slice(0, 32);
+  tabName.value = /^\d+$/.test(bot.value)
+    ? ("Tab-" + bot.value).slice(0, 32)
+    : bot.value.slice(0, 32);
   cwd.value = "";
   tabDialog.value?.showModal();
   await refreshTabs();
@@ -241,6 +243,7 @@ function send() {
   act(
     {
       kind: mode.value === "deck" ? "dispatch" : "chat",
+      tab: state.value?.binding?.tab,
       text: draft.value,
       fresh: fresh.value,
       image: photo.value || undefined,
