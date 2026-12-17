@@ -168,3 +168,9 @@ it.each([401, 402, 403, 404, 429])(
     }
   },
 );
+it("共通キャッシュに全ツールの用途と制限を含める", () => {
+  expect(declarations.every((d) => d.description?.trim())).toBe(true);
+  expect(new Set(declarations.map((d) => d.description)).size).toBe(
+    declarations.length,
+  );
+});
