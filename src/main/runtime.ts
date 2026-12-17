@@ -170,7 +170,7 @@ export class Runtime {
           b,
           (["【作業中】", "【完了】", "【質問】"].includes(a.prefix)
             ? a.prefix
-            : "【完了】") + text,
+            : "") + text,
         );
         break;
       case "ask_question":
@@ -478,6 +478,16 @@ export class Runtime {
       )
         throw Error();
       this.s.add(b, (a.image ? "［画像添付］ " : "") + text, "user");
+      if (
+        !a.image &&
+        !this.definitions.get(b)?.role &&
+        /^(こんにちは|こんばんは|おはよう(?:ございます)?|はじめまして)[！!。〜～]*$/.test(
+          text,
+        )
+      ) {
+        this.s.add(b, text.replace(/[！!。〜～]*$/, "！"));
+        return;
+      }
       return this.infer(b, text, a.mode, a.image);
     }
     return this.jobs.exclusive(b, async () => {

@@ -196,3 +196,23 @@ it("キーを所有者限定で保存し、不正な入力では変更しない"
   if (process.platform !== "win32")
     expect(statSync(path).mode & 0o777).toBe(0o600);
 });
+
+it("挨拶だけなら作業予告もタブへの転送も行わない", async () => {
+  const { rt, db, call } = setup();
+  const turn = vi.spyOn(rt.ai, "turn").mockResolvedValue();
+  await rt.act("B", { kind: "chat", text: "こんにちは" });
+  expect(db.history("B").map((m) => m.text)).toEqual([
+    "こんにちは",
+    "こんにちは！",
+  ]);
+  expect(turn).not.toHaveBeenCalled();
+  expect(call).not.toHaveBeenCalled();
+  await rt.act("B", { kind: "chat", text: "こんにちは、調査して" });
+  expect(turn).toHaveBeenCalledOnce();
+  await rt.tool(
+    "B",
+    { name: "send_message", args: { text: "どういたしまして" } },
+    0,
+  );
+  expect(db.history("B").at(-1)?.text).toBe("どういたしまして");
+});
