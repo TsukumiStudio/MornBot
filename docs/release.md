@@ -28,6 +28,12 @@
 
 ZIP で配送する場合は DMG を1つだけ格納する。展開後の DMG に対して `npm run verify:mac -- <DMGのパス>` を実行する。利用者は DMG 内の MornBot を Applications にドラッグし、アプリケーションフォルダから起動する。
 
+### GitHub Releases と Homebrew
+
+- Mac 版は `v<version>` の正式リリースに `MornBot-<version>-mac-arm64.dmg` を直接添付する。アプリは公開リリースの最新タグを照会する。
+- アップロードした DMG とローカル版の SHA-256 を照合し、`TsukumiStudio/homebrew-tap` の `Casks/mornbot.rb` の version と sha256 を更新する。既存バージョンの添付ファイルは差し替えない。
+- 普段の環境とは別の Homebrew・HOME・アプリ格納先を用意し、README のインストールコマンドで配布物を確認する。起動時はテスト専用の `--user-data-dir` を渡して SQLite の作成を確かめる。アンインストール後も元のアプリとデータが変わっていないことを確認する。
+
 ## Windows
 
 - NSIS インストーラーと展開済みアプリは別々に検証する。展開版は作業専用のディレクトリで起動し、ホスト用 DB を作成せず接続画面に入ることを確認する。

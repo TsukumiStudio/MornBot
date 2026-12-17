@@ -2,7 +2,25 @@
 
 Mac 上の mdeck と Gemini API をつなぐ Electron アプリ。Windows と iOS からは Tailscale 経由で Mac に接続する。データベースはホストの SQLite に置く。
 
-## 起動
+## Mac にインストール
+
+Apple Silicon 搭載の Mac、macOS 13 以降に対応しています。
+
+```sh
+brew install --cask tsukumistudio/tap/mornbot
+```
+
+更新するときは MornBot を終了してから実行してください。
+
+```sh
+brew upgrade --cask tsukumistudio/tap/mornbot
+```
+
+[GitHub Releases](https://github.com/TsukumiStudio/MornBot/releases/latest) の署名・公証済み DMG からもインストールできます。DMG を開き、MornBot を「アプリケーション」にドラッグしてください。
+
+Gemini のチャットには有料 API の設定が必要です。担当タブへの直接依頼には [MornDeck](https://github.com/TsukumiStudio/MornDeck) を起動し、タブを割り当ててください。Gemini の設定は不要です。
+
+## 開発環境で起動
 
 Node.js 24.22.1 以上と npm を使用する。依存関係は `npm ci` で復元する。
 
@@ -54,7 +72,7 @@ bots:
 - 入力の長さは送信前の見積もりで制限する。古い履歴の要約は直近50件の冒頭から抜粋する。費用表示はキャッシュ保存料や応答不明分の予約を含む概算。利用回数は生成・キャッシュ作成の予約件数で、トークン計測と Batch の進捗照会は含まない。
 - 秘密情報のマスキングは既知形式のみ。画像内の文字は検査しない。鍵や認証画面は送らない。端末には最近の履歴が残る。共有端末では使わない。
 - iOS の通知には署名、Push Notifications の権限と、秘密ストアの `mornbot-apns.json` が必要。項目は teamId、keyId、privateKey、production。通知に会話本文は含めない。
-- GitHub Actions は検証用。配布は自動実行しない。Mac 配布版は起動時と6時間ごとに更新を確認する。設定から手動確認も可能。非公開の GitHub Releases を確認するには Homebrew 版 GitHub CLI で閲覧権限のあるアカウントにログインする。MornDrop だけに置いた版は検出しない。
+- GitHub Actions は検証用。配布は自動実行しない。Mac 配布版は起動時と6時間ごとに更新を確認する。設定から手動確認も可能。GitHub の公開リリースをログインなしで確認する。MornDrop だけに置いた版は検出しない。
 
 ## 接続の検証と復旧
 
