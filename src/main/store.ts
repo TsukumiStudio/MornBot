@@ -23,6 +23,12 @@ export class Store {
  CREATE TABLE IF NOT EXISTS bindings(bot TEXT PRIMARY KEY,tab TEXT UNIQUE NOT NULL,owner TEXT NOT NULL,name TEXT NOT NULL);
  INSERT OR IGNORE INTO bindings SELECT bot,tab,bot,bot FROM jobs WHERE tab IS NOT NULL;
  CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY,value TEXT);`);
+    if (
+      !this.one(
+        "SELECT 1 FROM pragma_table_info('cards') WHERE name='messageId'",
+      )
+    )
+      this.db.exec("ALTER TABLE cards ADD COLUMN messageId INTEGER");
   }
   run(q: string, ...a: SQLInputValue[]) {
     return this.db.prepare(q).run(...a);
@@ -49,19 +55,22 @@ export class Store {
   }
   history(b: string, n = 100): Message[] {
     return this.rows(
-      "SELECT role,text,time FROM messages WHERE bot=? ORDER BY rowid DESC LIMIT ?",
+      "SELECT rowid AS id,role,text,time FROM messages WHERE bot=? ORDER BY rowid DESC LIMIT ?",
       b,
       n,
     ).reverse();
   }
-  add(b: string, text: string, role = "model") {
-    this.run(
+  private insertMessage(b: string, text: string, role: string) {
+    return this.run(
       "INSERT INTO messages VALUES(?,?,?,?)",
       b,
       role,
       mask(text).slice(0, 32000),
       Date.now(),
-    );
+    ).lastInsertRowid;
+  }
+  add(b: string, text: string, role = "model") {
+    this.insertMessage(b, text, role);
     this.notify(b, role === "model" && /^【(完了|質問|停止)】/.test(text));
   }
   ask(
@@ -82,14 +91,23 @@ export class Store {
       )
     )
       return;
-    this.run(
-      "INSERT INTO cards(bot,kind,prompt,options,data) VALUES(?,?,?,?,?)",
-      b,
-      kind,
-      mask(prompt),
-      JSON.stringify(options.map(mask)),
-      serialized,
-    );
+    this.db.exec("BEGIN");
+    try {
+      const messageId = this.insertMessage(b, prompt, "model");
+      this.run(
+        "INSERT INTO cards(bot,kind,prompt,options,data,messageId) VALUES(?,?,?,?,?,?)",
+        b,
+        kind,
+        mask(prompt),
+        JSON.stringify(options.map(mask)),
+        serialized,
+        messageId,
+      );
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
     this.notify(b, true);
   }
   totals(b: string) {

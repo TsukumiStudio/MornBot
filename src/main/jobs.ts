@@ -21,7 +21,7 @@ export class Jobs {
       this.locks.delete(b);
     }
   }
-  async start(b: string, text: string, fresh = false) {
+  async start(b: string, text: string, fresh = false, historyText = text) {
     const t = await this.d.owned(b);
     if (!safe(text))
       throw new DeckError("機密情報や危険な操作を含むため送れません。");
@@ -42,7 +42,7 @@ export class Jobs {
         sent = true;
       });
       this.s.run("UPDATE jobs SET seq=?,state='working' WHERE bot=?", seq, b);
-      this.s.add(b, text, "user");
+      this.s.add(b, historyText, "user");
       await this.poll(b, 400).catch(() => {});
     } catch (e) {
       if (!sent) throw e;
@@ -119,7 +119,8 @@ export class Jobs {
   }
   async choose(b: string, data: any, n: number, text: string) {
     const j = this.s.one("SELECT * FROM jobs WHERE bot=?", b);
-    if (!j || j.rid !== data.rid) throw Error();
+    if (!j || j.rid !== data.rid)
+      throw new DeckError("この質問の受付は終了しました。");
     const { id: tab } = await this.d.owned(b, j.tab);
     const r = await this.d.call("get_answer", { tab });
     const q = question(r);
@@ -128,7 +129,9 @@ export class Jobs {
       JSON.stringify({ rid: j.rid, ...q }) !== JSON.stringify(data) ||
       !["waiting", "blocked"].includes(r.state)
     )
-      throw Error();
+      throw new DeckError(
+        "担当タブの質問が変わりました。最新の内容を確認してください。",
+      );
     if (n >= 0 && Number.isInteger(q.numbers[n]))
       await this.d.call("choose", { tab, n: q.numbers[n], wait: false });
     else if (
@@ -140,6 +143,9 @@ export class Jobs {
     ) {
       await this.d.call("press_keys", { tab, keys: text });
       await this.d.call("press_keys", { tab, keys: "\r" });
-    } else throw Error();
+    } else
+      throw new DeckError(
+        "この回答は送れません。選択肢か、機密情報や危険な操作を含まない1行で回答してください。",
+      );
   }
 }

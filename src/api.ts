@@ -1,9 +1,12 @@
 export interface Message {
+  id?: number;
   role: "user" | "model";
   text: string;
   time: number;
 }
 export interface Card {
+  messageId?: number | null;
+  canReply?: boolean;
   id: number;
   bot: string;
   prompt: string;
@@ -43,6 +46,7 @@ export interface Snapshot {
     tokens: number;
   }[];
   running: boolean;
+  thinking?: boolean;
   paused: boolean;
   connected: boolean;
   remote: boolean;

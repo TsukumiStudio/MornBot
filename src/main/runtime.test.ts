@@ -8,6 +8,7 @@ import {
   symlinkSync,
 } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { Store } from "./store";
 import { Deck } from "./deck";
@@ -368,6 +369,10 @@ it("承認では旧版の別件指定があっても担当タブの会話を消�
     ],
   ]);
   expect(db.one("SELECT seq FROM jobs").seq).toBe(3);
+  expect(db.history("B").map((m) => m.text)).toEqual([
+    "mdeck に依頼しますか？\n" + text,
+    "依頼する",
+  ]);
 });
 
 it("作業中の依頼は理由を示して保留し、同じ承認から一度だけ送れる", async () => {
@@ -394,4 +399,101 @@ it("作業中の依頼は理由を示して保留し、同じ承認から一度�
   await rt.act("B", action);
   await expect(rt.act("B", action)).rejects.toThrow("回答済み");
   expect(call.mock.calls.filter(([cmd]) => cmd === "send")).toHaveLength(1);
+});
+
+it("選択回答と自由回答を質問の後ろに残し、続きの推論に渡す", async () => {
+  const { rt, db } = setup();
+  const infer = vi.spyOn(rt, "infer").mockResolvedValue();
+  db.add("B", "仕様を決めたい", "user");
+  const ask = () => db.ask("B", "chat", "配色は？", ["緑", "白"]);
+  ask();
+  ask();
+  const { messages, cards } = await rt.load("B");
+  expect(messages.map((m) => m.text)).toEqual(["仕様を決めたい", "配色は？"]);
+  expect(cards).toHaveLength(1);
+  expect(cards[0].messageId).toBeGreaterThan(0);
+  expect(cards[0].messageId).toBe(messages[1].id);
+  await rt.act("B", { kind: "answer", id: cards[0].id, n: 0 });
+  db.ask("B", "chat", "背景は？", []);
+  const next = (await rt.load("B")).cards[0];
+  await rt.act("B", { kind: "answer", id: next.id, n: -1, text: "生成り" });
+  expect(infer).toHaveBeenLastCalledWith("B", "背景は？\n回答 生成り");
+  expect(db.history("B").map((m) => [m.role, m.text])).toEqual([
+    ["user", "仕様を決めたい"],
+    ["model", "配色は？"],
+    ["user", "緑"],
+    ["model", "背景は？"],
+    ["user", "生成り"],
+  ]);
+  expect((await rt.load("B")).pending).toEqual([]);
+});
+
+it("mdeck の質問には元のタブで回答し、チャットに両方を残す", async () => {
+  const { rt, db, call } = setup();
+  db.run("INSERT INTO bindings VALUES('B','x','B','tab')");
+  db.run("INSERT INTO jobs VALUES('B','x','req',2,'working')");
+  const tab = { owner: "B", id: "x", agent: "codex", state: "waiting" };
+  const r = {
+    tab,
+    state: "waiting",
+    seq: 1,
+    question: "どちら？",
+    options: [{ n: 2, label: "右" }],
+  };
+  call.mockImplementation(async (cmd) =>
+    cmd === "list_tabs" ? { tabs: [tab] } : r,
+  );
+  await rt.poll("B");
+  await rt.poll("B");
+  const card = (await rt.load("B")).cards[0];
+  expect(card.canReply).toBe(false);
+  await rt.act("B", { kind: "answer", id: card.id, n: 0 });
+  expect(call).toHaveBeenCalledWith("choose", { tab: "x", n: 2, wait: false });
+  expect(db.history("B").map((m) => m.text)).toEqual(["どちら？", "右"]);
+  r.options = [];
+  r.question = "補足は？";
+  await rt.poll("B");
+  const next = (await rt.load("B")).cards[0];
+  expect(next.canReply).toBe(true);
+  await rt.act("B", { kind: "answer", id: next.id, n: -1, text: "余白を広く" });
+  expect(
+    call.mock.calls
+      .filter(([cmd]) => cmd === "press_keys")
+      .map(([, args]) => args),
+  ).toEqual([
+    { tab: "x", keys: "余白を広く" },
+    { tab: "x", keys: "\r" },
+  ]);
+  expect(db.history("B").map((m) => m.text)).toEqual([
+    "どちら？",
+    "右",
+    "補足は？",
+    "余白を広く",
+  ]);
+});
+
+it("旧版の未回答を保ち、再起動しても新しい質問は履歴と一対一でつながる", () => {
+  const { root } = setup();
+  const path = join(root, "旧版.sqlite");
+  const legacy = new DatabaseSync(path);
+  legacy.exec(`
+    CREATE TABLE cards(id INTEGER PRIMARY KEY,bot TEXT,kind TEXT,prompt TEXT,options TEXT,data TEXT,answer TEXT);
+    INSERT INTO cards VALUES(1,'MornBot','chat','旧質問','[]','{}',NULL);
+  `);
+  legacy.close();
+  const db = new Store(path);
+  db.ask("MornBot", "chat", "新質問", ["A"]);
+  db.db.close();
+  const reopened = new Store(path);
+  const messages = reopened.history("MornBot");
+  expect(messages.map((m) => m.text)).toEqual(["新質問"]);
+  expect(
+    reopened.rows(
+      "SELECT prompt,messageId FROM cards WHERE answer IS NULL ORDER BY id",
+    ),
+  ).toEqual([
+    { prompt: "旧質問", messageId: null },
+    { prompt: "新質問", messageId: messages[0].id },
+  ]);
+  reopened.db.close();
 });

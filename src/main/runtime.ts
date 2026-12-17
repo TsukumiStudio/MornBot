@@ -213,12 +213,22 @@ export class Runtime {
         .rows("SELECT tab FROM bindings WHERE bot<>?", b)
         .map((row) => row.tab),
     );
+    const job = this.s.one("SELECT state FROM jobs WHERE bot=?", b);
     const cards = this.s
       .rows(
-        "SELECT id,bot,prompt,options,kind,answer FROM cards WHERE bot=? ORDER BY answer IS NULL DESC,id DESC",
+        "SELECT id,bot,prompt,options,kind,answer,messageId FROM cards WHERE bot=? ORDER BY answer IS NULL DESC,id DESC",
         b,
       )
-      .map((c) => ({ ...c, options: JSON.parse(c.options) }));
+      .map((c) => {
+        const options = JSON.parse(c.options);
+        return {
+          ...c,
+          options,
+          canReply:
+            c.kind !== "choice" ||
+            (!options.length && job?.state === "waiting"),
+        };
+      });
     return {
       agentPrompt: this.prompt(b),
       bots: this.s.bots(),
@@ -228,7 +238,8 @@ export class Runtime {
       ...this.s.totals(b),
       cards,
       routines: this.routines(b),
-      running: !!this.s.one("SELECT bot FROM jobs WHERE bot=?", b),
+      running: !!job,
+      thinking: this.active.has(b),
       paused: this.paused,
       binding: binding && {
         tab: binding.tab,
@@ -669,19 +680,24 @@ export class Runtime {
       const opts = JSON.parse(c.options),
         data = JSON.parse(c.data),
         n = a.n ?? -1;
+      if (!Number.isInteger(n)) throw Error();
       const answer = n === -1 ? text : opts[n];
       if (typeof answer !== "string" || !answer) throw Error();
+      const delegate = c.kind === "dispatch" && n === 0;
+      const followUp = c.kind === "chat" || (c.kind !== "choice" && n === -1);
+      if (followUp && (!this.enabled || this.active.has(b)))
+        throw new DeckError(
+          this.enabled
+            ? "返信を待ってから回答してください。"
+            : "ホストで Gemini を有効にしてください。",
+        );
       if (c.kind === "choice") await this.jobs.choose(b, data, n, text);
-      else if (c.kind === "dispatch" && n === 0)
-        await this.jobs.start(b, data.text);
+      else if (delegate) await this.jobs.start(b, data.text, false, answer);
       else if (c.kind === "operation" && n === 0) await this.operation(b, data);
-      else if (c.kind === "chat" || n === -1) {
-        if (!this.enabled || this.active.has(b)) throw Error();
-        this.s.add(b, answer, "user");
-        void this.infer(b, c.prompt + "\n回答 " + answer);
-      }
       this.s.run("UPDATE cards SET answer=? WHERE id=?", answer, c.id);
-      this.s.notify(b);
+      if (!delegate) this.s.add(b, answer, "user");
+      else this.s.notify(b);
+      if (followUp) void this.infer(b, c.prompt + "\n回答 " + answer);
     });
   }
 }
