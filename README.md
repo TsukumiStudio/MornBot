@@ -6,11 +6,13 @@ Mac 上の mdeck と Gemini API をつなぐ Electron アプリ。Windows と iO
 
 Apple Silicon 搭載の Mac、macOS 13 以降に対応しています。
 
+DMG 版から移行するときは、先に MornBot を終了します。「アプリケーション」から `MornBot.app` だけを別のフォルダに移してください。同じユーザーアカウントで起動すれば、この Mac にある会話履歴と未回答の質問を引き継げます。
+
 ```sh
 brew install --cask tsukumistudio/tap/mornbot
 ```
 
-更新するときは MornBot を終了してから実行してください。
+Homebrew 版を更新するときは MornBot を終了してから実行してください。
 
 ```sh
 brew upgrade --cask tsukumistudio/tap/mornbot
