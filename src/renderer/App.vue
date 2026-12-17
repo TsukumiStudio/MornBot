@@ -16,6 +16,7 @@ import {
   MessageCircleQuestion,
   Paperclip,
   FilePenLine,
+  PanelsTopLeft,
 } from "@lucide/vue";
 import { PushNotifications } from "@capacitor/push-notifications";
 import { Capacitor } from "@capacitor/core";
@@ -61,6 +62,66 @@ const page = ref("chat"),
   custom = ref<Record<number, string>>({}),
   photo = ref(""),
   file = ref<HTMLInputElement>();
+const agentDialog = ref<HTMLDialogElement>();
+const agentName = ref("");
+async function createAgent() {
+  const name = agentName.value.trim();
+  if (!name || busy.value) return;
+  await act({ kind: "createAgent", text: name });
+  if (error.value) return;
+  agentDialog.value?.close();
+  query.value = "";
+  open(name);
+}
+const tabDialog = ref<HTMLDialogElement>();
+const tabMode = ref("none"),
+  tabId = ref(""),
+  tabVersion = ref(""),
+  tabName = ref(""),
+  cwd = ref(""),
+  runner = ref("codex");
+const listing = ref(false);
+async function editTab() {
+  error.value = "";
+  tabVersion.value = tabId.value = state.value?.binding?.tab ?? "";
+  tabMode.value = tabId.value ? "existing" : "none";
+  tabName.value = bot.value.slice(0, 32);
+  cwd.value = "";
+  tabDialog.value?.showModal();
+  await refreshTabs();
+}
+async function refreshTabs() {
+  listing.value = true;
+  try {
+    await load(bot.value, true);
+  } finally {
+    listing.value = false;
+  }
+}
+async function assignTab() {
+  if (busy.value || offline.value) return;
+  const version = tabVersion.value;
+  await act(
+    tabMode.value === "new"
+      ? {
+          kind: "createTab",
+          version,
+          text: tabName.value,
+          cwd: cwd.value,
+          agent: runner.value,
+        }
+      : {
+          kind: "bindTab",
+          version,
+          tab: tabMode.value === "none" ? "" : tabId.value,
+        },
+  );
+  if (!error.value) {
+    mode.value = "default";
+    fresh.value = false;
+    tabDialog.value?.close();
+  }
+}
 const promptDialog = ref<HTMLDialogElement>();
 const promptText = ref("");
 const promptVersion = ref("");
@@ -93,11 +154,11 @@ const visible = computed(() =>
 );
 const drafts = new Map<string, string>();
 let generation = 0;
-async function load(name = bot.value, owners = false) {
+async function load(name = bot.value, listTabs = false) {
   if (!connected.value || locked.value) return;
   const id = ++generation;
   try {
-    const result = await api.load(name, owners);
+    const result = await api.load(name, listTabs || !!tabDialog.value?.open);
     if (id !== generation) return;
     const move =
       name !== bot.value ||
@@ -111,6 +172,13 @@ async function load(name = bot.value, owners = false) {
       photo.value = "";
       fresh.value = false;
       mode.value = "default";
+    }
+    if (
+      !result.connected ||
+      state.value?.binding?.tab !== result.binding?.tab
+    ) {
+      if (mode.value === "deck") mode.value = "default";
+      fresh.value = false;
     }
     state.value = result;
     await nextTick();
@@ -286,7 +354,9 @@ onMounted(async () => {
         <button class="compact" @click="menu = false"><ChevronLeft /></button>
       </h2>
       <label
-        ><Search :size="17" /><input v-model="query" placeholder="ボットを検索"
+        ><Search :size="17" /><input
+          v-model="query"
+          placeholder="エージェントを検索"
       /></label>
       <h4>
         チャット <span>{{ state.bots.length }}</span>
@@ -302,14 +372,18 @@ onMounted(async () => {
           <MessagesSquare :size="17" /><span>{{ b }}</span
           ><i v-if="state.pending.includes(b)">?</i>
         </button>
-        <small v-if="!visible?.length">該当するボットがありません</small>
+        <small v-if="!visible?.length">該当するエージェントがありません</small>
       </nav>
       <button
-        v-if="!client"
-        :disabled="busy || state.tabs === null"
-        @click="load(bot, true)"
+        v-if="!offline && state.agentPrompt"
+        :disabled="busy"
+        @click="
+          agentName = '';
+          error = '';
+          agentDialog?.showModal();
+        "
       >
-        <Plus :size="17" />mdeck の担当を追加
+        <Plus :size="17" />エージェントを追加
       </button>
       <button
         @click="
@@ -353,13 +427,25 @@ onMounted(async () => {
                 ? "推論停止中"
                 : state.running
                   ? "作業中"
-                  : state.connected
-                    ? "担当タブ接続済み"
-                    : state.tabs === null
-                      ? "mdeck 未接続"
-                      : "mdeck " + state.tabs + " タブ"
+                  : ""
           }}
         </div>
+        <button
+          class="promptButton tabButton"
+          :disabled="busy || state.running"
+          v-if="!offline && state.agentPrompt"
+          @click="editTab"
+          aria-label="mdeck タブの割り当て"
+          title="mdeck タブの割り当て"
+        >
+          <PanelsTopLeft :size="17" /><span>{{
+            state.binding
+              ? state.connected
+                ? state.binding.name
+                : state.binding.name + "（未接続）"
+              : "タブを割り当て"
+          }}</span>
+        </button>
         <button
           v-if="state.running"
           :disabled="busy"
@@ -382,6 +468,148 @@ onMounted(async () => {
         </button>
       </header>
       <dialog
+        ref="agentDialog"
+        aria-labelledby="addTitle"
+        class="promptDialog"
+        @cancel="busy && $event.preventDefault()"
+      >
+        <form @submit.prevent="createAgent">
+          <h2 id="addTitle">エージェントを追加</h2>
+          <p>
+            タブなしで会話を始められます。プロンプトや mdeck
+            のタブは後から設定できます。
+          </p>
+          <label
+            >名前<input
+              autofocus
+              v-model="agentName"
+              required
+              maxlength="64"
+              placeholder="例　企画相談"
+          /></label>
+          <div role="alert" v-if="error">{{ error }}</div>
+          <div class="row">
+            <button
+              class="cancel"
+              type="button"
+              :disabled="busy"
+              @click="agentDialog?.close()"
+            >
+              キャンセル
+            </button>
+            <button class="primary" :disabled="busy || !agentName.trim()">
+              追加
+            </button>
+          </div>
+        </form>
+      </dialog>
+      <dialog
+        ref="tabDialog"
+        aria-labelledby="tabTitle"
+        class="promptDialog"
+        @cancel="busy && $event.preventDefault()"
+      >
+        <form @submit.prevent="assignTab">
+          <h2 id="tabTitle">{{ bot }} の mdeck タブ</h2>
+          <p>
+            作業を依頼するときに使うタブを1つ選べます。変更しても前のタブと会話履歴は残ります。
+          </p>
+          <label
+            >割り当て<select v-model="tabMode" aria-label="割り当て">
+              <option value="none">割り当てなし</option>
+              <option value="existing">既存タブを選ぶ</option>
+              <option value="new">新規タブを作る</option>
+            </select></label
+          >
+          <template v-if="tabMode === 'existing'">
+            <label
+              >タブ<select v-model="tabId" aria-label="既存タブ" required>
+                <option disabled value="">タブを選択</option>
+                <option
+                  v-for="t in state.availableTabs"
+                  :key="t.id"
+                  :value="t.id"
+                >
+                  {{ t.name }} · {{ t.agent }} · {{ t.state }}
+                </option>
+              </select></label
+            >
+            <div class="row">
+              <button
+                type="button"
+                @click="refreshTabs"
+                :disabled="listing || busy"
+              >
+                一覧を更新
+              </button>
+              <small v-if="listing">読み込み中…</small>
+              <small v-else-if="!state.availableTabs"
+                >ホストで mdeck を起動してください</small
+              >
+              <small v-else-if="!state.availableTabs.length"
+                >割り当て可能なタブがありません</small
+              >
+            </div>
+          </template>
+          <template v-if="tabMode === 'new'">
+            <label
+              >タブ名<input required maxlength="32" v-model="tabName"
+            /></label>
+            <label
+              >実行環境<select v-model="runner">
+                <option value="codex">Codex</option>
+                <option value="claude">Claude Code</option>
+              </select></label
+            >
+            <label
+              >作業フォルダ<input
+                v-model="cwd"
+                placeholder="~/git/プロジェクト名"
+            /></label>
+            <small
+              >ホストの Mac
+              にあるフォルダを指定してください。空欄ならホームで起動します。新規タブの自動承認はオンです。</small
+            >
+          </template>
+          <p v-if="state.binding">
+            割り当ての変更で、承認待ちのタブ依頼は取り消されます。
+          </p>
+          <div role="alert" v-if="error">{{ error }}</div>
+          <div class="row">
+            <button
+              type="button"
+              class="cancel"
+              :disabled="busy"
+              @click="tabDialog?.close()"
+            >
+              キャンセル
+            </button>
+            <button
+              class="primary"
+              :disabled="
+                busy ||
+                state.running ||
+                (tabMode === 'existing'
+                  ? !tabId ||
+                    tabId === tabVersion ||
+                    !state.availableTabs?.some((t) => t.id === tabId)
+                  : tabMode === 'none'
+                    ? !tabVersion
+                    : !tabName.trim())
+              "
+            >
+              {{
+                tabMode === "new"
+                  ? "作成して割り当て"
+                  : tabMode === "none"
+                    ? "割り当てを解除"
+                    : "割り当てる"
+              }}
+            </button>
+          </div>
+        </form>
+      </dialog>
+      <dialog
         class="promptDialog"
         ref="promptDialog"
         v-if="state.agentPrompt"
@@ -390,7 +618,9 @@ onMounted(async () => {
         @cancel="busy && $event.preventDefault()"
       >
         <h2 id="promptTitle">{{ bot }} のプロンプト</h2>
-        <p>この担当の役割や話し方を指定します。次の会話から反映されます。</p>
+        <p>
+          このエージェントの役割や話し方を指定します。次の会話から反映されます。
+        </p>
         <div class="promptMeta">
           <small>{{
             state.agentPrompt.source === "agent"
@@ -946,7 +1176,27 @@ form {
     display: none;
   }
 }
+.tabButton span {
+  max-width: 14ch;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
 .promptDialog {
+  form {
+    padding: 0;
+  }
+  label {
+    margin: $panel 0;
+    gap: $panel;
+    &:focus-within {
+      outline: 2px solid $accent;
+    }
+  }
+  select {
+    flex: 1;
+    min-width: 0;
+  }
   width: min(560px, 94vw);
   padding: $edge;
   color: $ink;
@@ -1005,8 +1255,10 @@ header b {
   }
 }
 @media (max-width: 540px) {
+  header button {
+    padding: 0 $gap;
+  }
   header .status {
-    font-size: 0;
     gap: 0;
   }
   .promptDialog {
