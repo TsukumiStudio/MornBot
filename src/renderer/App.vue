@@ -26,6 +26,7 @@ import { Capacitor } from "@capacitor/core";
 import { Haptics } from "@capacitor/haptics";
 import ChatLog from "./ChatLog.vue";
 import TabPicker from "./TabPicker.vue";
+import HostSettings from "./HostSettings.vue";
 import { canReply, canUseGemini, matchesSearch } from "./chat";
 import type { Snapshot, Action } from "../api";
 import {
@@ -55,7 +56,6 @@ const state = ref<Snapshot>(),
 const page = ref("chat"),
   mode = ref("default"),
   fresh = ref(false),
-  apiKey = ref(""),
   photo = ref(""),
   file = ref<HTMLInputElement>();
 const narrowScreen = matchMedia("(max-width: 760px)");
@@ -230,17 +230,17 @@ function changeHost() {
   bot.value = "MornBot";
   page.value = "chat";
   drafts.clear();
-  draft.value = photo.value = apiKey.value = error.value = query.value = "";
+  draft.value = photo.value = error.value = query.value = "";
   replyId.value = undefined;
   mode.value = "default";
   fresh.value = false;
   switchMode();
 }
-function storeKey() {
-  if (!apiKey.value.trim() || busy.value) return;
-  const text = apiKey.value.trim();
-  apiKey.value = "";
-  void act({ kind: "saveKey", text });
+const today = computed(
+  () => state.value?.usage.reduce((sum, item) => sum + item.day, 0) ?? 0,
+);
+function usd(amount: number) {
+  return "$" + (amount / 1e6).toFixed(4);
 }
 function open(b: string) {
   navigate("chat");
@@ -483,7 +483,7 @@ onMounted(async () => {
             ><Wallet :size="16" />今月の利用額<ChevronRight :size="16"
           /></span>
           <span
-            ><strong>${{ (state.month / 1e6).toFixed(4) }}</strong> / $70</span
+            ><strong>{{ usd(state.month) }}</strong> / $70</span
           >
           <progress :value="state.month" max="70000000" />
           <small>{{ state.calls.toLocaleString("ja-JP") }} 回の呼び出し</small>
@@ -588,16 +588,15 @@ onMounted(async () => {
       </header>
       <dialog
         ref="agentDialog"
+        @close="error = ''"
+        @drop.stop
         aria-labelledby="addTitle"
         class="promptDialog"
         @cancel="busy && $event.preventDefault()"
       >
         <form @submit.prevent="createAgent">
           <h2 id="addTitle">エージェントを追加</h2>
-          <p>
-            タブなしで会話を始められます。プロンプトや mdeck
-            のタブは後から設定できます。
-          </p>
+          <p>プロンプトと担当タブは後から設定できます。</p>
           <label
             >名前<input
               autofocus
@@ -639,15 +638,14 @@ onMounted(async () => {
       <dialog
         class="promptDialog"
         ref="promptDialog"
+        @close="error = ''"
         v-if="state.agentPrompt"
         aria-labelledby="promptTitle"
         @drop.stop
         @cancel="busy && $event.preventDefault()"
       >
         <h2 id="promptTitle">{{ bot }} のプロンプト</h2>
-        <p>
-          このエージェントの役割や話し方を指定します。次の会話から反映されます。
-        </p>
+        <p>役割や話し方は次の会話から反映されます。</p>
         <div class="promptMeta">
           <small>{{
             state.agentPrompt.source === "agent"
@@ -664,11 +662,8 @@ onMounted(async () => {
           :disabled="busy"
           maxlength="2000"
           autofocus
-          placeholder="例　ゲーム開発の相談役。普段は気軽に話して、実装の相談では結論から答えてください。"
+          placeholder="例　ゲーム開発の相談役として、実装の相談には結論から答えてください。"
         ></textarea>
-        <small
-          >「この話し方をプロンプトに保存して」と本人に頼むこともできます。</small
-        >
         <div role="alert" v-if="promptVersion !== state.agentPrompt.version">
           別の変更が保存されました。<button @click="editPrompt">
             編集中の内容を破棄して最新版を読む
@@ -707,106 +702,72 @@ onMounted(async () => {
       <div v-if="error" role="alert">{{ error }}</div>
       <section v-if="page === 'settings'" class="panel">
         <div v-if="client" class="row">
-          <button v-if="Capacitor.getPlatform() === 'ios'" @click="enablePush">
+          <button
+            v-if="Capacitor.getPlatform() === 'ios'"
+            :disabled="busy"
+            @click="enablePush"
+          >
             通知を登録
           </button>
           <button :disabled="busy" @click="changeHost">切断</button>
         </div>
-        <template v-else>
-          <h3>Gemini API</h3>
-          <p>
-            {{ state.key ? "キー保存済み" : "キー未設定" }} ·
-            {{ state.enabled ? "有効" : "無効" }} · {{ state.model }}
-          </p>
-          <form class="row key" @submit.prevent="storeKey">
-            <label
-              ><input
-                v-model="apiKey"
-                type="password"
-                aria-label="Gemini API キー"
-                autocomplete="off"
-                spellcheck="false"
-                :placeholder="
-                  state.key
-                    ? '変更する場合は新しいキーを入力'
-                    : 'Gemini API キーを入力'
-                "
-            /></label>
-            <button :disabled="busy || !apiKey.trim()">キーを保存</button>
-          </form>
-          <small
-            >キーはこの Mac に保存します。保存後に有料 API
-            を有効にしてください。</small
-          >
-          <div class="row">
-            <button v-if="state.paused" @click="act({ kind: 'resume' })">
-              推論を再開
-            </button>
-            <button
-              :disabled="busy || !state.key"
-              @click="act({ kind: state.enabled ? 'disable' : 'enable' })"
-            >
-              {{ state.enabled ? "有料 API を無効化" : "有料 API を有効化" }}
-            </button>
-          </div>
-          <h3>アプリ</h3>
-          <small role="status"
-            >{{ state.updateStatus }}（起動時と6時間ごとに確認）</small
-          >
-          <div class="row">
-            <button @click="act({ kind: 'login' })">
-              ログイン時の自動起動を{{ state.login ? "解除" : "有効化" }}
-            </button>
-            <button @click="act({ kind: 'reload' })">bot 定義を再読込</button>
-            <button :disabled="busy" @click="act({ kind: 'update' })">
-              更新を確認
-            </button>
-          </div>
-          <h3>端末間の接続</h3>
-          <p>
-            別の Mac や iPhone からこの Mac の bot を操作できます。両方の端末で
-            Tailscale を起動してください。
-          </p>
-          <p v-if="state.address">接続先　{{ state.address }}</p>
-          <div class="row">
-            <button :disabled="busy" @click="act({ kind: 'remote' })">
-              {{
-                state.remote
-                  ? "他の端末との接続を終了"
-                  : "他の端末からの接続を許可"
-              }}
-            </button>
-            <button :disabled="busy" @click="changeHost">
-              別の Mac に接続
-            </button>
-          </div>
-        </template>
+        <HostSettings
+          v-else
+          :state="state"
+          :busy="busy"
+          @act="act"
+          @connect="changeHost"
+        />
       </section>
-      <section v-else-if="page === 'usage'" class="panel">
-        <p>概算・予約分を含む　日額上限 $3 ／ 月額上限 $70</p>
-        <div class="tableWrap">
-          <table>
-            <thead>
-              <tr>
-                <th>担当 / モデル</th>
-                <th>今日</th>
-                <th>今月</th>
-                <th>月間トークン</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="u in state.usage" :key="u.bot + u.model">
-                <td>
-                  {{ u.bot }}<br /><small>{{ u.model }}</small>
-                </td>
-                <td>${{ (u.day / 1e6).toFixed(4) }}</td>
-                <td>${{ (u.month / 1e6).toFixed(4) }}</td>
-                <td>{{ u.tokens }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p v-if="!state.calls">今月の利用はありません</p>
+      <section v-else-if="page === 'usage'" class="panel costs">
+        <dl class="totals">
+          <div>
+            <dt>今日</dt>
+            <dd>
+              <b>{{ usd(today) }}</b><small>上限 $3</small>
+            </dd>
+            <progress
+              :value="today"
+              max="3000000"
+              aria-label="日額上限に対する利用額"
+            />
+          </div>
+          <div>
+            <dt>今月</dt>
+            <dd>
+              <b>{{ usd(state.month) }}</b><small>上限 $70</small>
+            </dd>
+            <progress
+              :value="state.month"
+              max="70000000"
+              aria-label="月額上限に対する利用額"
+            />
+          </div>
+        </dl>
+        <small>利用額は予約分を含む概算です。</small>
+        <table v-if="state.usage.length" aria-label="エージェント別の利用額">
+          <thead>
+            <tr>
+              <th scope="col">担当 / モデル</th>
+              <th scope="col">今日</th>
+              <th scope="col">今月</th>
+              <th scope="col">月間トークン</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="u in state.usage" :key="u.bot + '/' + u.model">
+              <th scope="row">
+                {{ u.bot }}<small>{{ u.model }}</small>
+              </th>
+              <td data-title="今日">{{ usd(u.day) }}</td>
+              <td data-title="今月">{{ usd(u.month) }}</td>
+              <td data-title="月間トークン">
+                {{ u.tokens.toLocaleString("ja-JP") }}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-else>今月の利用はありません</p>
       </section>
       <template v-else>
         <ChatLog

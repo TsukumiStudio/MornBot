@@ -289,8 +289,8 @@ aside {
     font-size: 0.875rem;
   }
   &:focus-within {
-    outline: 2px solid $olive;
-    outline-offset: 2px;
+    border-color: $olive;
+    box-shadow: 0 0 0 2px #becb6280;
   }
 }
 .navHeading {
@@ -373,23 +373,23 @@ header b,
     color: $ink;
     font-size: 1.15rem;
   }
-  progress {
-    width: 100%;
-    height: 5px;
-    appearance: none;
-    background: transparent;
-    border: 0;
+  small {
+    font-size: 0.8rem;
   }
-  progress::-webkit-progress-bar {
+}
+progress {
+  width: 100%;
+  height: 5px;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  &::-webkit-progress-bar {
     background: #e4e6d5;
     border-radius: $gap;
   }
-  progress::-webkit-progress-value {
+  &::-webkit-progress-value {
     background: $olive;
     border-radius: $gap;
-  }
-  small {
-    font-size: 0.8rem;
   }
 }
 header {
@@ -1088,28 +1088,84 @@ select,
   }
 }
 .panel {
-  width: min(100%, 880px);
+  width: min(100%, 820px);
   margin: 0 auto;
-  padding-block: $section;
-  h3 {
-    margin-top: $panel;
-  }
+  align-items: stretch;
+  padding-block: var(--side);
+  gap: $edge;
+  container-type: inline-size;
   p {
     color: $muted;
   }
-  button {
-    text-align: left;
+}
+.settingsGroup {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 10px;
+  + .settingsGroup {
+    padding-top: $edge;
+    border-top: 1px solid $line;
+  }
+  h3 {
+    display: flex;
+    align-items: center;
+    gap: $gap;
+    font-size: 1rem;
+    color: $deep;
+    margin-bottom: 2px;
+  }
+  small {
+    display: block;
+    margin-top: 3px;
+  }
+}
+.setting {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $panel;
+  > button {
+    flex: none;
+  }
+}
+button[role="switch"] {
+  --hover: #{$pale};
+  position: relative;
+  border: 0;
+  padding: 0;
+  width: 50px;
+  background: transparent;
+  &::before,
+  &::after {
+    content: "";
+    border-radius: 16px;
+  }
+  &::before {
+    width: 40px;
+    height: 24px;
+    background: $muted;
+  }
+  &::after {
+    position: absolute;
+    width: 18px;
+    height: 18px;
+    background: white;
+    transform: translateX(-8px);
+  }
+  &[aria-checked="true"]::before {
+    background: $olive;
+  }
+  &[aria-checked="true"]::after {
+    transform: translateX(8px);
   }
 }
 .key {
   width: 100%;
   label {
-    flex: 1 1 220px;
+    flex: 1 1 240px;
   }
-}
-.tableWrap {
-  width: 100%;
-  overflow: auto;
 }
 table {
   width: 100%;
@@ -1123,6 +1179,107 @@ table {
   }
   th {
     background: $pale;
+  }
+}
+
+.costs {
+  font-variant-numeric: tabular-nums;
+  .totals {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr));
+    margin: 0;
+    gap: $panel;
+    dt {
+      font-size: 0.875rem;
+      color: $muted;
+    }
+    dd {
+      margin: 2px 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 $gap;
+      align-items: baseline;
+    }
+    b {
+      color: $deep;
+      font-size: clamp(1.125rem, 5cqi, 1.5rem);
+      white-space: nowrap;
+    }
+    progress {
+      display: block;
+      height: 6px;
+      margin-top: $gap;
+    }
+  }
+  > small {
+    margin-top: -$gap;
+  }
+  thead th {
+    font-size: 0.875rem;
+    color: $deep;
+  }
+  th:first-child {
+    text-align: left;
+  }
+  tbody small {
+    display: block;
+    font-weight: 400;
+  }
+  tr {
+    text-align: right;
+  }
+  td,
+  thead th {
+    white-space: nowrap;
+  }
+}
+@container (max-width: 560px) {
+  .costs {
+    table,
+    tbody {
+      display: block;
+    }
+    thead {
+      position: absolute;
+      clip-path: inset(50%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+    tr {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: $gap;
+      padding: $panel 0;
+      border-block-start: 1px solid $line;
+      text-align: left;
+    }
+    td,
+    th {
+      border: 0;
+      background: none;
+      padding: 0;
+    }
+    th {
+      flex: 0 0 100%;
+    }
+    td::before {
+      content: attr(data-title);
+      font-size: 0.8rem;
+      color: $muted;
+      display: block;
+    }
+  }
+}
+@container (max-width: 370px) {
+  .costs .totals dd {
+    flex-direction: column;
+  }
+  .setting:has(button:not([role="switch"])) {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: $gap;
   }
 }
 
@@ -1199,6 +1356,7 @@ table {
   .composer {
     padding-bottom: $gap;
   }
+
   .filterRow {
     margin-top: 12px;
   }
