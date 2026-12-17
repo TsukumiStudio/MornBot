@@ -51,3 +51,33 @@ it("破壊的な依頼は送らない", async () => {
   await expect(j.start("bot", "git push")).rejects.toThrow();
   expect(calls.some((c) => c.cmd === "send")).toBe(false);
 });
+it("別件だけ初期化し、待機復帰後に依頼する", async () => {
+  const { j, tab, calls } = setup();
+  tab.state = "done";
+  const before = j.d.call;
+  j.d.call = async (cmd, a) => {
+    if (a?.text === "/clear") tab.state = "idle";
+    return before(cmd, a);
+  };
+  await j.start("bot", "調査", true);
+  const sends = calls.filter((c) => c.cmd === "send");
+  expect(sends).toHaveLength(2);
+  expect(sends[0].text).toBe("/clear");
+  expect(sends[1].text).toContain("通知は完了と質問のみ");
+  expect(sends[1].request_id).not.toBe(sends[0].request_id);
+  expect(sends[1].force).toBe(true);
+});
+it("作業中のタブを初期化しない", async () => {
+  const { j, tab, calls } = setup();
+  tab.state = "working";
+  await j.start("bot", "調査", true);
+  expect(calls.some((c) => c.cmd === "send")).toBe(false);
+});
+it("停止は該当タブの Esc に限定", async () => {
+  const { j, calls } = setup();
+  await j.start("bot", "調査");
+  await j.stop("bot");
+  expect(calls.filter((c) => c.cmd === "press_keys")).toEqual([
+    { cmd: "press_keys", tab: "tab", keys: "\u001b" },
+  ]);
+});

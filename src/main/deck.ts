@@ -51,6 +51,7 @@ export function relevant(e: any) {
 }
 export function question(r: any) {
   const prompt =
+    r.question?.input?.questions?.[0]?.question ??
     r.question?.questions?.[0]?.question ??
     r.question?.question ??
     (typeof r.question === "string" ? r.question : "タブで選択してください");
@@ -62,7 +63,9 @@ export function question(r: any) {
 }
 export function safe(text: string) {
   return (
+    typeof text === "string" &&
     !!text.trim() &&
+    !text.includes("[非表示]") &&
     text === mask(text) &&
     !/[\u0000-\u0009\u000b-\u001f\u007f]/.test(text) &&
     !/(送信|投稿|購入|決済|支払|振込|課金|本番|デプロイ|削除|初期化|上書き|公開|配信|外部連絡|push|reset|clean\b|force|deploy|publish|delete|drop\b|send\b|purchase|payment|\brm\b|sudo|--hard|\/clear)/i.test(

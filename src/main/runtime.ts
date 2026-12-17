@@ -163,7 +163,7 @@ export class Runtime {
       name = call.name ?? "",
       target = a.target_bot_id;
     const text = mask(String(a.text ?? "")).slice(0, 4000);
-    if (this.paused) throw Error();
+    if (this.paused || !this.enabled) throw Error();
     switch (name) {
       case "send_message":
         this.s.add(
@@ -459,7 +459,7 @@ export class Runtime {
       return this.infer(b, text, a.mode, a.image);
     }
     return this.jobs.exclusive(b, async () => {
-      if (a.kind === "dispatch" && safe(a.text ?? ""))
+      if (a.kind === "dispatch" && safe(a.text ?? "") && a.text!.length <= 4000)
         return this.jobs.start(b, text, a.fresh);
       if (
         [

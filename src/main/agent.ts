@@ -104,13 +104,16 @@ export class Agent {
     public rules: () => string,
     public credential = key,
   ) {}
-  reserve(b: string, m: string, amount = m === pro ? 21000 : 6000) {
+  checkLimit(b: string, amount: number) {
     const t = this.s.totals(b);
     if (
       !this.enabled() ||
       !allowed(t.day, t.month, t.daily, t.calls, t.recent, amount)
     )
       throw Error("limit");
+  }
+  reserve(b: string, m: string, amount = m === pro ? 21000 : 6000) {
+    this.checkLimit(b, amount);
     return Number(
       this.s.run(
         "INSERT INTO usage VALUES(?,?,?,NULL,NULL,?)",
@@ -256,6 +259,7 @@ export class Agent {
     };
     for (let step = 0; step < 6; step++) {
       if (!this.enabled()) throw Error();
+      this.checkLimit(b, model === pro ? 21000 : 6000);
       const check = await ai.models.countTokens({
         model,
         contents: [
@@ -294,6 +298,7 @@ export class Agent {
       const res = await ai.models.generateContent({ model, contents, config });
       this.settle(id, model, res.usageMetadata, mode === "flex");
       const calls = res.functionCalls ?? [];
+      if (!this.enabled()) throw Error("limit");
       if (!calls.length) {
         if (!res.text) throw Error();
         this.s.add(
