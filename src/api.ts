@@ -51,6 +51,7 @@ export interface Action {
   cron?: string;
   mode?: string;
   fresh?: boolean;
+  image?: string;
 }
 export interface Api {
   load: (bot: string, importOwners?: boolean) => Promise<Snapshot>;

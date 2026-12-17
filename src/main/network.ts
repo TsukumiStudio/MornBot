@@ -74,7 +74,7 @@ export async function listen(
   const server = new WebSocketServer({
     host,
     port: 47362,
-    maxPayload: 32000,
+    maxPayload: 1550000,
     verifyClient: ({ origin }: { origin: string }) =>
       !origin ||
       [

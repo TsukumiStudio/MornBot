@@ -58,6 +58,7 @@ const page = ref("chat"),
   cron = ref("0 8,20 * * *"),
   task = ref(""),
   custom = ref<Record<number, string>>({}),
+  photo = ref(""),
   file = ref<HTMLInputElement>();
 const pending = computed(
   () => state.value?.cards.filter((c) => !c.answer) ?? [],
@@ -84,6 +85,7 @@ async function load(name = bot.value, owners = false) {
       error.value = "";
       bot.value = name;
       copied.value = -1;
+      photo.value = "";
       fresh.value = false;
       mode.value = "default";
       task.value = "";
@@ -112,6 +114,8 @@ async function act(a: Action, clear = false) {
     if (!error.value) {
       if (clear) {
         draft.value = "";
+        photo.value = "";
+        fresh.value = false;
       }
       if (a.kind === "upsert_routine") task.value = "";
       if (mobile) void Haptics.selectionChanged();
@@ -125,11 +129,16 @@ async function act(a: Action, clear = false) {
 }
 function send() {
   if (!draft.value.trim() || state.value?.paused) return;
+  if (photo.value && mode.value === "deck") {
+    error.value = "画像は Gemini でのみ送信できます";
+    return;
+  }
   act(
     {
       kind: mode.value === "deck" ? "dispatch" : "chat",
       text: draft.value,
       fresh: fresh.value,
+      image: photo.value || undefined,
       mode: mode.value,
     },
     true,
@@ -158,6 +167,18 @@ async function enablePush() {
 }
 async function attach(f?: File) {
   if (!f) return;
+  if (["image/png", "image/webp", "image/jpeg"].includes(f.type)) {
+    if (f.size > 1100000) {
+      error.value = "画像は 1.1 MB 以内にしてください";
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      photo.value = String(reader.result);
+    };
+    reader.readAsDataURL(f);
+    return;
+  }
   if (f.size > 3800 || !/(text\/|json)/.test(f.type)) {
     error.value = "添付は 3.8 KB 以下のテキストに対応しています";
     return;
@@ -507,6 +528,13 @@ onMounted(async () => {
               ><input type="checkbox" v-model="fresh" />別件として初期化</label
             >
           </div>
+          <div class="row" v-if="photo">
+            <img
+              :src="photo"
+              style="max-height: 90px; max-width: 140px"
+            /><button type="button" @click="photo = ''">画像を外す</button
+            ><small>画像も Google に送信します</small>
+          </div>
           <div class="editor">
             <textarea
               v-model="draft"
@@ -520,7 +548,7 @@ onMounted(async () => {
               <button
                 class="attach"
                 type="button"
-                title="テキストを添付"
+                title="画像またはテキストを添付"
                 @click="file?.click()"
               >
                 <Paperclip :size="17" /></button

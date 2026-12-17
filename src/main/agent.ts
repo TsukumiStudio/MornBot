@@ -187,7 +187,14 @@ export class Agent {
     }
     return current;
   }
-  async turn(b: string, text: string, model: string, mode: string, depth = 0) {
+  async turn(
+    b: string,
+    text: string,
+    model: string,
+    mode: string,
+    depth = 0,
+    image?: string,
+  ) {
     if (!key() || ![flash, pro].includes(model) || !this.enabled())
       throw Error();
     const ai = this.client();
@@ -231,6 +238,15 @@ export class Agent {
         ],
       },
     ];
+    const inline = image
+      ? {
+          inlineData: {
+            mimeType: image.slice(5, image.indexOf(";")),
+            data: image.split(",")[1],
+          },
+        }
+      : null;
+    if (inline) contents[0].parts?.push(inline);
     const cache = batch ? undefined : await this.cache(ai, b, model, base);
     const config: GenerateContentConfig = {
       ...(cache ? { cachedContent: cache } : base),
@@ -242,7 +258,17 @@ export class Agent {
       const check = await ai.models.countTokens({
         model,
         contents: [
-          { role: "user", parts: [{ text: JSON.stringify([base, contents]) }] },
+          {
+            role: "user",
+            parts: [
+              {
+                text: JSON.stringify([base, contents], (k, v) =>
+                  k === "inlineData" ? undefined : v,
+                ),
+              },
+              ...(inline ? [inline] : []),
+            ],
+          },
         ],
       });
       if (!check.totalTokens || check.totalTokens > 7600)

@@ -262,7 +262,7 @@ export class Runtime {
     }
     return "完了";
   }
-  async infer(b: string, text: string, mode?: string) {
+  async infer(b: string, text: string, mode?: string, image?: string) {
     if (this.active.has(b) || !this.enabled || this.paused) throw Error();
     this.active.add(b);
     const mail = this.s.rows(
@@ -281,6 +281,7 @@ export class Runtime {
         mode === "pro" ? pro : (bot?.model ?? flash),
         modes.includes(mode ?? "") ? mode! : (bot?.mode ?? "standard"),
         Math.max(0, ...mail.map((m) => m.depth)),
+        image,
       );
     } catch (e: any) {
       this.s.add(
@@ -445,8 +446,17 @@ export class Runtime {
     }
     if (this.paused) throw Error();
     if (a.kind === "chat" && text && this.enabled && !this.active.has(b)) {
-      this.s.add(b, text, "user");
-      return this.infer(b, text, a.mode);
+      if (
+        a.image &&
+        (typeof a.image !== "string" ||
+          a.image.length > 1500000 ||
+          !/^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/.test(
+            a.image,
+          ))
+      )
+        throw Error();
+      this.s.add(b, (a.image ? "［画像添付］ " : "") + text, "user");
+      return this.infer(b, text, a.mode, a.image);
     }
     return this.jobs.exclusive(b, async () => {
       if (a.kind === "dispatch" && safe(a.text ?? ""))
