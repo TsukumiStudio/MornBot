@@ -1,3 +1,4 @@
+import { push, register } from "./push";
 import {
   app,
   BrowserWindow,
@@ -49,6 +50,7 @@ else
         "SELECT count(*) n FROM cards WHERE answer IS NULL",
       ).n;
       app.setBadgeCount(count);
+      if (alert) push(count);
       if (alert && Notification.isSupported()) {
         const note = new Notification({
           title: "MornBot",
@@ -104,9 +106,15 @@ else
         if (method !== "act" || !a || typeof a.kind !== "string") throw Error();
         if (
           client &&
-          !["chat", "dispatch", "answer", "stop", "pause"].includes(a.kind)
+          !["chat", "dispatch", "answer", "stop", "pause", "push"].includes(
+            a.kind,
+          )
         )
           throw Error();
+        if (client && a.kind === "push") {
+          register(a.text);
+          return "";
+        }
         if (a.kind === "remote") {
           await toggle();
           return "";

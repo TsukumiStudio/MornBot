@@ -16,6 +16,8 @@ import {
   MessageCircleQuestion,
   Paperclip,
 } from "@lucide/vue";
+import { PushNotifications } from "@capacitor/push-notifications";
+import { Capacitor } from "@capacitor/core";
 import { Haptics } from "@capacitor/haptics";
 import { Share } from "@capacitor/share";
 import MarkdownIt from "markdown-it";
@@ -138,6 +140,22 @@ async function copy(text: string, i: number) {
   else await navigator.clipboard.writeText(text);
   copied.value = i;
 }
+async function enablePush() {
+  try {
+    if ((await PushNotifications.requestPermissions()).receive !== "granted")
+      throw Error();
+    await PushNotifications.removeAllListeners();
+    await PushNotifications.addListener("registration", (token) =>
+      act({ kind: "push", text: token.value }),
+    );
+    await PushNotifications.addListener("registrationError", () => {
+      error.value = "通知を登録できません";
+    });
+    await PushNotifications.register();
+  } catch {
+    error.value = "通知を登録できません";
+  }
+}
 async function attach(f?: File) {
   if (!f) return;
   if (f.size > 3800 || !/(text\/|json)/.test(f.type)) {
@@ -255,9 +273,7 @@ onMounted(async () => {
       >
         <button><Wallet :size="16" />今月の利用額</button
         ><strong>${{ (state.month / 1e6).toFixed(4) }}</strong> / $70
-        <progress :value="state.month" max="70000000" />{{
-          state.calls
-        }}
+        <progress :value="state.month" max="70000000" />{{ state.calls }}
         回の呼び出し
       </footer>
     </aside>
@@ -300,7 +316,9 @@ onMounted(async () => {
           <button @click="act({ kind: 'pause' })">
             {{ state.paused ? "推論を再開" : "全 bot の推論を停止" }}
           </button>
-          <button v-if="client" @click="reload()">切断</button>
+          <button v-if="Capacitor.getPlatform() === 'ios'" @click="enablePush">
+            通知を登録</button
+          ><button v-if="client" @click="reload()">切断</button>
         </div>
         <template v-if="!client">
           <p>
@@ -322,8 +340,7 @@ onMounted(async () => {
             <button @click="act({ kind: 'remote' })">
               {{
                 state.remote ? "端末の接続を終了" : "Tailscale で接続受付"
-              }}</button
-            ><button @click="switchMode">別の Mac に接続</button
+              }}</button><button @click="switchMode">別の Mac に接続</button
             ><button @click="act({ kind: 'login' })">
               自動起動を{{ state.login ? "解除" : "有効化" }}
             </button>
