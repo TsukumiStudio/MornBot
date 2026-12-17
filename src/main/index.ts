@@ -22,19 +22,34 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else
   app.whenReady().then(async () => {
     app.setName("MornBot");
-    const win = new BrowserWindow({
-      width: 1130,
-      height: 770,
-      minWidth: 720,
-      minHeight: 560,
-      title: "MornBot",
-      webPreferences: {
-        preload: join(import.meta.dirname, "../preload/index.cjs"),
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-      },
-    });
+    const windows = new Set<BrowserWindow>();
+    function createWindow() {
+      const window = new BrowserWindow({
+        width: 1130,
+        height: 770,
+        minWidth: 720,
+        minHeight: 560,
+        title: "MornBot",
+        webPreferences: {
+          preload: join(import.meta.dirname, "../preload/index.cjs"),
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+        },
+      });
+      windows.add(window);
+      window.once("closed", () => windows.delete(window));
+      window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      window.webContents.on("will-navigate", (e) => e.preventDefault());
+      if (process.env.ELECTRON_RENDERER_URL && !app.isPackaged)
+        void window.loadURL(process.env.ELECTRON_RENDERER_URL);
+      else
+        void window.loadFile(
+          join(import.meta.dirname, "../renderer/index.html"),
+        );
+      return window;
+    }
+    const win = createWindow();
     const show = () => {
       win.show();
       win.focus();
@@ -44,7 +59,8 @@ else
     const root = app.getPath("userData");
     let remote: Awaited<ReturnType<typeof listen>> | undefined;
     const s = new Store(join(root, "morn.sqlite"), (b, alert) => {
-      if (!win.isDestroyed()) win.webContents.send("changed");
+      for (const w of windows)
+        if (!w.isDestroyed()) w.webContents.send("changed");
       remote?.changed();
       const count = s.one(
         "SELECT count(*) n FROM cards WHERE answer IS NULL",
@@ -115,6 +131,37 @@ else
           register(a.text);
           return "";
         }
+        if (a.kind === "window") {
+          createWindow();
+          return "";
+        }
+        if (a.kind === "update") {
+          if (!app.isPackaged) return "配布版でのみ更新できます";
+          const { default: updater } = await import("electron-updater");
+          const u = updater.autoUpdater;
+          u.logger = null;
+          u.autoDownload = false;
+          u.autoInstallOnAppQuit = false;
+          const found = await u.checkForUpdates();
+          if (!found?.isUpdateAvailable) return "最新のバージョンです";
+          if (
+            !(await confirm(
+              "更新しますか？",
+              "ダウンロード後、作業がなければ再起動します",
+            ))
+          )
+            return "";
+          await u.downloadUpdate();
+          if (
+            rt.active.size ||
+            rt.jobs.locks.size ||
+            s.one("SELECT bot FROM jobs LIMIT 1")
+          )
+            return "作業中のため再起動を保留しました";
+          quitting = true;
+          u.quitAndInstall();
+          return "";
+        }
         if (a.kind === "remote") {
           await toggle();
           return "";
@@ -154,7 +201,10 @@ else
           rt.enabled = true;
           s.set("paid", "1");
         }
-        if (a.kind === "enable") return "";
+        if (a.kind === "enable") {
+          for (const target of s.bots()) rt.drain(target);
+          return "";
+        }
         if (a.kind === "dispatch" && !safe(a.text))
           return "機密情報や危険な操作を含むため送れません";
         await rt.act(b, a);
@@ -165,7 +215,8 @@ else
       }
     };
     ipcMain.handle("rpc", (e, m, b, a) => {
-      if (e.senderFrame !== win.webContents.mainFrame) throw Error();
+      if (![...windows].some((w) => e.senderFrame === w.webContents.mainFrame))
+        throw Error();
       return rpc(m, b, a, false);
     });
     rt.schedule();
@@ -178,12 +229,6 @@ else
       () => void rt.ai.batches().catch(() => {}),
       60000,
     );
-    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    win.webContents.on("will-navigate", (e) => e.preventDefault());
-    if (process.env.ELECTRON_RENDERER_URL && !app.isPackaged)
-      await win.loadURL(process.env.ELECTRON_RENDERER_URL);
-    else
-      await win.loadFile(join(import.meta.dirname, "../renderer/index.html"));
     const image = nativeImage
       .createFromPath(join(import.meta.dirname, "../renderer/icon.png"))
       .resize({ width: 18, height: 18 });
