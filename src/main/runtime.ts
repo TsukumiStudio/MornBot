@@ -49,7 +49,11 @@ export class Runtime {
       () => this.enabled && !this.paused,
       () => this.rules,
     );
-    this.configure();
+    try {
+      this.configure();
+    } catch {
+      this.s.add("MornBot", "【停止】bots.yaml の形式を確認してください");
+    }
   }
   get paused() {
     return this.s.get("paused") === "1";
@@ -104,6 +108,7 @@ export class Runtime {
       paused: this.paused,
       connected: matches?.length === 1,
       remote: this.remote,
+      enabled: this.enabled,
       model: this.definitions.get(b)?.model ?? flash,
       pending: this.s
         .rows("SELECT DISTINCT bot FROM cards WHERE answer IS NULL")

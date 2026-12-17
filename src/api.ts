@@ -37,6 +37,9 @@ export interface Snapshot {
   paused: boolean;
   connected: boolean;
   remote: boolean;
+  address?: string;
+  enabled: boolean;
+  login?: boolean;
   model: string;
   pending: string[];
 }
