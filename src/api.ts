@@ -54,6 +54,7 @@ export interface Action {
   image?: string;
 }
 export interface Api {
+  clientOnly?: boolean;
   load: (bot: string, importOwners?: boolean) => Promise<Snapshot>;
   act: (bot: string, action: Action) => Promise<string>;
   changed: (callback: () => void) => void;

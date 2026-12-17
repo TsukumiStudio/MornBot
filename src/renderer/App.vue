@@ -35,6 +35,7 @@ import {
   locked,
   offline,
   cached,
+  clientOnly,
   switchMode,
 } from "./client";
 const md = new MarkdownIt({ html: false, breaks: true }).disable([
@@ -231,7 +232,7 @@ onMounted(async () => {
     >
       保存した履歴を読む
     </button>
-    <button v-if="!mobile" @click="switchMode">ホストに戻る</button>
+    <button v-if="!clientOnly" @click="switchMode">ホストに戻る</button>
   </div>
   <div
     v-else-if="state"

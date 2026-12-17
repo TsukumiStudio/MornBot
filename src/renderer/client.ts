@@ -3,7 +3,8 @@ import { Capacitor } from "@capacitor/core";
 import { NativeBiometric } from "@capgo/capacitor-native-biometric";
 import type { Api, Snapshot } from "../api";
 export const mobile = Capacitor.isNativePlatform();
-export const client = ref(!window.morn || localStorage.remote === "1");
+export const clientOnly = !window.morn || window.morn.clientOnly === true;
+export const client = ref(clientOnly || localStorage.remote === "1");
 export const connected = ref(!client.value);
 export const code = ref(""),
   locked = ref(mobile),

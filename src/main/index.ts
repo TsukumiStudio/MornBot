@@ -56,6 +56,10 @@ else
     };
     app.on("activate", show);
     app.on("second-instance", show);
+    if (process.platform === "win32") {
+      win.on("closed", () => app.quit());
+      return;
+    }
     const root = app.getPath("userData");
     let remote: Awaited<ReturnType<typeof listen>> | undefined;
     const s = new Store(join(root, "morn.sqlite"), (b, alert) => {
