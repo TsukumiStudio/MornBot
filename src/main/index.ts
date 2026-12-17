@@ -1,3 +1,4 @@
+import { latestRelease, newer } from "./updates";
 import { push, register } from "./push";
 import {
   app,
@@ -93,6 +94,68 @@ else
           cancelId: 0,
         })
       ).response === 1;
+    let status = app.isPackaged
+      ? "更新を確認中…"
+      : "配布版で更新を確認できます";
+    let checking = false;
+    let announced = "";
+    async function checkUpdates() {
+      if (!app.isPackaged || checking) return;
+      checking = true;
+      try {
+        status = await checkRelease();
+      } catch {
+        status =
+          "更新を確認できません。通信と GitHub CLI のログイン、リポジトリの閲覧権限を確認してください。";
+      } finally {
+        checking = false;
+        win.webContents.send("changed");
+      }
+    }
+    async function checkRelease() {
+      const tag = await latestRelease();
+      if (tag !== undefined) {
+        if (!tag) return "GitHub に正式リリースはありません";
+        if (!newer(app.getVersion(), tag)) return "最新のバージョンです";
+        const message = "GitHub Releases で " + tag + " を入手できます";
+        if (announced !== tag && Notification.isSupported()) {
+          new Notification({ title: "MornBot の更新", body: message }).show();
+          announced = tag;
+        }
+        return message;
+      }
+      const { default: updater } = await import("electron-updater");
+      const u = updater.autoUpdater;
+      u.logger = null;
+      u.autoDownload = false;
+      u.autoInstallOnAppQuit = false;
+      const found = await u.checkForUpdates();
+      if (!found) throw Error();
+      if (!found.isUpdateAvailable) return "最新のバージョンです";
+      if (
+        !(await confirm(
+          "更新しますか？",
+          "ダウンロード後、作業がなければ再起動します",
+        ))
+      )
+        return "新しいバージョンがあります";
+      await u.downloadUpdate();
+      if (
+        rt.active.size ||
+        rt.jobs.locks.size ||
+        s.one("SELECT bot FROM jobs LIMIT 1")
+      )
+        return "作業中のため再起動を保留しました";
+      quitting = true;
+      u.quitAndInstall();
+      return "";
+    }
+
+    void checkUpdates();
+    const updateTimer = setInterval(
+      () => void checkUpdates(),
+      6 * 60 * 60 * 1000,
+    );
     const hook = webhook(rt);
     async function toggle() {
       if (remote) {
@@ -118,6 +181,7 @@ else
             ...(await rt.load(b, a === true && !client)),
             ...(!client
               ? {
+                  updateStatus: app.getVersion() + " · " + status,
                   address: remote?.host,
                   login: app.getLoginItemSettings().openAtLogin,
                 }
@@ -154,30 +218,7 @@ else
           return "";
         }
         if (a.kind === "update") {
-          if (!app.isPackaged) return "配布版でのみ更新できます";
-          const { default: updater } = await import("electron-updater");
-          const u = updater.autoUpdater;
-          u.logger = null;
-          u.autoDownload = false;
-          u.autoInstallOnAppQuit = false;
-          const found = await u.checkForUpdates();
-          if (!found?.isUpdateAvailable) return "最新のバージョンです";
-          if (
-            !(await confirm(
-              "更新しますか？",
-              "ダウンロード後、作業がなければ再起動します",
-            ))
-          )
-            return "";
-          await u.downloadUpdate();
-          if (
-            rt.active.size ||
-            rt.jobs.locks.size ||
-            s.one("SELECT bot FROM jobs LIMIT 1")
-          )
-            return "作業中のため再起動を保留しました";
-          quitting = true;
-          u.quitAndInstall();
+          await checkUpdates();
           return "";
         }
         if (a.kind === "remote") {
@@ -272,6 +313,7 @@ else
     });
     app.on("before-quit", () => {
       quitting = true;
+      clearInterval(updateTimer);
       clearInterval(poll);
       clearInterval(batch);
       hook.close();

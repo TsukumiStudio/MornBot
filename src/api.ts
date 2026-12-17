@@ -38,6 +38,7 @@ export interface Snapshot {
   connected: boolean;
   remote: boolean;
   address?: string;
+  updateStatus?: string;
   enabled: boolean;
   login?: boolean;
   model: string;

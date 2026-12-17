@@ -395,6 +395,9 @@ onMounted(async () => {
             </button>
           </div>
           <h3>アプリ</h3>
+          <small role="status"
+            >{{ state.updateStatus }}（起動時と6時間ごとに確認）</small
+          >
           <div class="row">
             <button @click="act({ kind: 'login' })">
               ログイン時の自動起動を{{ state.login ? "解除" : "有効化" }}
