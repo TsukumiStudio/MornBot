@@ -1,5 +1,5 @@
 import { afterEach, it, expect, vi } from "vitest";
-import { mkdtempSync, rmSync, symlinkSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Store } from "./store";
@@ -83,7 +83,7 @@ it("別担当や重複イベントは無視し本文はタブから取得", asyn
   expect(db.history("B").map((m) => m.text)).toEqual(["【完了】正"]);
 });
 it("保留連絡と即時連絡を分け、連鎖上限を設ける", async () => {
-  const { rt, db } = setup();
+  const { rt } = setup();
   const fn = vi.spyOn(rt, "infer").mockResolvedValue();
   const args = { target_bot_id: "B", message: "共有", priority: false };
   await rt.tool("MornBot", { name: "send_to_agent", args }, 1);

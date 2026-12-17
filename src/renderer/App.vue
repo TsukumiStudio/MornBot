@@ -424,7 +424,7 @@ onMounted(async () => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="u in state.usage">
+            <tr v-for="u in state.usage" :key="u.bot+u.model">
               <td>
                 {{ u.bot }}<br /><small>{{ u.model }}</small>
               </td>
@@ -439,7 +439,7 @@ onMounted(async () => {
       <section v-else-if="page === 'questions'" class="panel">
         <h2>質問</h2>
         <div class="row">
-          <button v-for="b in state.pending" @click="load(b)">{{ b }}</button>
+          <button v-for="b in state.pending" :key="b" @click="load(b)">{{ b }}</button>
         </div>
         <div v-if="!state.cards.length">この担当への質問はありません</div>
         <div v-for="c in state.cards" :key="c.id" class="card">
@@ -448,7 +448,7 @@ onMounted(async () => {
           <template v-else
             ><div class="row">
               <button
-                v-for="(o, n) in c.options"
+                v-for="(o, n) in c.options" :key="n"
                 :disabled="busy || offline"
                 @click="act({ kind: 'answer', id: c.id, n })"
               >

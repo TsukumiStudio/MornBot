@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { Jobs } from "./jobs";
-import { Deck, relevant, wire } from "./deck";
+import { Deck, relevant } from "./deck";
 import { Store } from "./store";
 function setup() {
   const s = new Store(":memory:");
