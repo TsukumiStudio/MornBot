@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Card, Message } from "../api";
-import { canReply, conversation } from "./chat";
+import { canReply, conversation, canUseGemini } from "./chat";
 
 const question: Card = {
   id: 7,
@@ -41,4 +41,17 @@ it("mdeck の選択式やキー入力不可の質問に自由入力を出さな�
   expect(canReply(choice)).toBe(false);
   expect(canReply({ ...choice, options: [], canReply: false })).toBe(false);
   expect(canReply({ ...choice, options: [], canReply: true })).toBe(true);
+});
+
+it("有料 API の有効化を送信時に確認できるのはホストの会話だけ", () => {
+  const saved = { key: true, enabled: false };
+  expect(canUseGemini(saved, false)).toBe(true);
+  expect(canUseGemini(saved, false, "chat")).toBe(true);
+  expect(canUseGemini(saved, true)).toBe(false);
+  expect(canUseGemini(saved, false, "dispatch")).toBe(false);
+  expect(canUseGemini(saved, false, "operation")).toBe(false);
+  expect(canUseGemini({ key: false, enabled: false }, false)).toBe(false);
+  expect(canUseGemini({ key: true, enabled: true }, true, "dispatch")).toBe(
+    true,
+  );
 });

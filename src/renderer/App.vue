@@ -2,6 +2,8 @@
 import { ref, nextTick, onMounted, computed } from "vue";
 import {
   ArrowUp,
+  ChevronDown,
+  ArrowRight,
   Search,
   RefreshCw,
   MessagesSquare,
@@ -22,7 +24,7 @@ import { PushNotifications } from "@capacitor/push-notifications";
 import { Capacitor } from "@capacitor/core";
 import { Haptics } from "@capacitor/haptics";
 import ChatLog from "./ChatLog.vue";
-import { canReply } from "./chat";
+import { canReply, canUseGemini } from "./chat";
 import type { Snapshot, Action } from "../api";
 import {
   api,
@@ -172,6 +174,22 @@ const drafts = new Map<string, { text: string; reply?: number }>();
 const replying = computed(() =>
   pending.value.find((c) => c.id === replyId.value),
 );
+const direct = computed(() =>
+  replying.value ? replying.value.kind === "choice" : mode.value === "deck",
+);
+const needsSetup = computed(
+  () =>
+    state.value &&
+    !direct.value &&
+    !canUseGemini(state.value, client.value, replying.value?.kind),
+);
+const placeholder = computed(() =>
+  replying.value
+    ? "回答を入力"
+    : direct.value
+      ? "担当タブへの依頼を入力"
+      : "メッセージを入力",
+);
 const canSend = computed(() => {
   const s = state.value;
   if (!s || busy.value || offline.value || !draft.value.trim() || s.paused)
@@ -180,16 +198,18 @@ const canSend = computed(() => {
     return false;
   if (replying.value?.kind === "choice") return true;
   if (!replyId.value && mode.value === "deck") return s.connected && !s.running;
-  return s.key && !s.thinking;
+  return !needsSetup.value && !s.thinking;
 });
 function reply(id?: number) {
   replyId.value = id;
   nextTick(() => editor.value?.focus());
 }
 let lastJump: number | undefined;
-function jumpToQuestion() {
+function jumpToQuestion(id?: number) {
   const cards = pending.value;
-  const next = cards[cards.findIndex((c) => c.id === lastJump) + 1] ?? cards[0];
+  const next = id
+    ? cards.find((c) => c.id === id)
+    : (cards[cards.findIndex((c) => c.id === lastJump) + 1] ?? cards[0]);
   if (!next) return;
   lastJump = next.id;
   document
@@ -282,14 +302,17 @@ async function act(a: Action, clear = false) {
       if (mobile) void Haptics.selectionChanged();
     }
     await load();
+    if (!error.value && (clear || a.kind === "answer"))
+      await nextTick(() => log.value?.bottom());
   } catch {
     error.value = "接続を確認してください";
   } finally {
     busy.value = false;
   }
 }
-function send() {
-  if (!canSend.value) return;
+function send(event: Event) {
+  if ((event instanceof KeyboardEvent && event.isComposing) || !canSend.value)
+    return;
   if (replying.value) {
     if (photo.value) {
       error.value = "画像は回答から外し、別のメッセージで送ってください。";
@@ -934,6 +957,8 @@ onMounted(async () => {
           :replying="replyId"
           @choose="(id, n) => act({ kind: 'answer', id, n })"
           @reply="reply"
+          @pick-tab="editTab"
+          @settings="page = 'settings'"
           @release="(version) => act({ kind: 'release', version })"
           @suggest="
             (s) => {
@@ -943,90 +968,165 @@ onMounted(async () => {
           "
         />
         <form v-if="!offline" class="composer" @submit.prevent="send">
-          <div class="row composeTools">
-            <div class="replying" v-if="replyId">
-              <Reply :size="16" />
-              <span>{{
-                replying
-                  ? (replying.kind === "choice" ? "mdeck に回答　" : "返信　") +
-                    replying.prompt
-                  : "この質問の受付は終了しました"
-              }}</span>
-              <button type="button" aria-label="返信をやめる" @click="reply()">
+          <div v-if="state.paused" class="sendNotice">
+            <span>{{
+              client ? "ホストで推論を再開してください" : "推論を停止しています"
+            }}</span>
+            <button
+              v-if="!client"
+              type="button"
+              :disabled="busy"
+              @click="act({ kind: 'resume' })"
+            >
+              再開
+            </button>
+          </div>
+          <div
+            v-else-if="
+              needsSetup &&
+              (state.messages.length || state.connected || replyId || draft)
+            "
+            class="sendNotice"
+          >
+            <span>{{
+              client
+                ? "ホストで Gemini を有効にしてください"
+                : state.key
+                  ? "変更の相談には Gemini の有効化が必要です"
+                  : "Gemini のキーが未設定です"
+            }}</span>
+            <button
+              v-if="!replyId && state.connected"
+              type="button"
+              :disabled="busy"
+              @click="mode = 'deck'"
+            >
+              mdeck へ直接依頼 <ArrowRight :size="15" />
+            </button>
+            <button
+              v-else-if="!client"
+              type="button"
+              @click="page = 'settings'"
+            >
+              設定を開く
+            </button>
+          </div>
+          <div class="editor">
+            <div class="preview row" v-if="photo">
+              <img :src="photo" alt="添付画像" />
+              <small>画像も Google に送信します</small>
+              <button type="button" aria-label="画像を外す" @click="photo = ''">
                 <X :size="16" />
               </button>
             </div>
-            <select v-else v-model="mode" aria-label="送信先">
-              <option value="default">
-                {{ state.model.replace("gemini-", "") }}
-              </option>
-              <option value="pro">4 Hydrogen</option>
-              <option value="flex">Flex</option>
-              <option value="batch">Batch</option>
-              <option v-if="state.connected" value="deck">
-                mdeck へ直接依頼
-              </option>
-            </select>
-            <label v-if="!replyId && mode === 'deck'"
-              ><input type="checkbox" v-model="fresh" />別件として初期化</label
-            >
-            <button
-              v-if="pending.length"
-              type="button"
-              class="pending"
-              @click="jumpToQuestion"
-            >
-              <MessageCircleQuestion :size="16" />未回答 {{ pending.length }}
-            </button>
-          </div>
-          <div class="row" v-if="photo">
-            <img
-              :src="photo"
-              style="max-height: 90px; max-width: 140px"
-            /><button type="button" @click="photo = ''">画像を外す</button
-            ><small>画像も Google に送信します</small>
-          </div>
-          <div class="editor">
             <textarea
               ref="editor"
               v-model="draft"
               :disabled="busy"
               maxlength="4000"
-              :placeholder="replying ? '回答を入力' : 'メッセージを入力'"
-              :aria-label="replying ? '回答を入力' : 'メッセージを入力'"
+              rows="1"
+              :placeholder="placeholder"
+              :aria-label="placeholder"
               @keydown.meta.enter.prevent="send"
               @keydown.ctrl.enter.prevent="send"
             ></textarea>
-            <div>
+            <div class="composeTools">
+              <div v-if="replyId" class="replying">
+                <button
+                  type="button"
+                  :disabled="!replying"
+                  @click="jumpToQuestion(replyId)"
+                  :title="replying?.prompt"
+                >
+                  <Reply :size="16" />
+                  <span>{{
+                    replying
+                      ? (direct ? "mdeck に回答" : "返信") +
+                        " · " +
+                        replying.prompt
+                      : "受付は終了しました"
+                  }}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="返信をやめる"
+                  @click="reply()"
+                >
+                  <X :size="16" />
+                </button>
+              </div>
+              <template v-else>
+                <button
+                  aria-label="添付"
+                  class="attach"
+                  type="button"
+                  title="画像またはテキストを添付"
+                  :disabled="busy"
+                  @click="file?.click()"
+                >
+                  <Paperclip :size="19" />
+                </button>
+                <input
+                  hidden
+                  type="file"
+                  ref="file"
+                  @change="
+                    attach(file?.files?.[0]);
+                    if (file) file.value = '';
+                  "
+                />
+                <label class="target">
+                  <select v-model="mode" aria-label="送信先" :disabled="busy">
+                    <option value="default">
+                      {{
+                        state.model === "gemini-3.5-flash-lite"
+                          ? "3.5 Flash Lite"
+                          : state.model === "gemini-4-hydrogen"
+                            ? "4 Hydrogen"
+                            : state.model
+                      }}
+                    </option>
+                    <option
+                      v-if="state.model !== 'gemini-4-hydrogen'"
+                      value="pro"
+                    >
+                      4 Hydrogen
+                    </option>
+                    <option value="flex">Flex</option>
+                    <option value="batch">Batch</option>
+                    <option v-if="state.connected" value="deck">
+                      mdeck へ直接依頼
+                    </option>
+                  </select>
+                  <ChevronDown :size="15" />
+                </label>
+                <label class="fresh" v-if="mode === 'deck'">
+                  <input
+                    type="checkbox"
+                    v-model="fresh"
+                    :disabled="busy"
+                  />別件として初期化
+                </label>
+              </template>
               <button
-                aria-label="添付"
-                class="attach"
-                :disabled="!!replyId"
+                v-if="pending.length"
                 type="button"
-                title="画像またはテキストを添付"
-                @click="file?.click()"
+                class="pending"
+                :aria-label="'未回答 ' + pending.length"
+                @click="jumpToQuestion()"
               >
-                <Paperclip :size="17" /></button
-              ><input
-                hidden
-                type="file"
-                ref="file"
-                @change="attach(file?.files?.[0])"
-              /><small>{{
-                busy
-                  ? "処理中…"
-                  : replying
-                    ? "⌘ / Ctrl + Enter で回答"
-                    : mode === "deck"
-                      ? "担当タブへ直接送信"
-                      : "⌘ / Ctrl + Enter で送信"
-              }}</small
-              ><button
+                <MessageCircleQuestion :size="16" /><span>未回答</span
+                >{{ pending.length }}
+              </button>
+              <button
                 type="submit"
                 :aria-label="replying ? '回答を送信' : '送信'"
+                :title="
+                  (replying ? '回答を送信' : '送信') + '（⌘ / Ctrl + Enter）'
+                "
                 :disabled="!canSend"
               >
-                <ArrowUp :size="21" />
+                <ArrowUp :size="22" />
               </button>
             </div>
           </div>

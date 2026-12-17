@@ -2,27 +2,27 @@ $gap: 8px;
 $panel: 16px;
 $edge: 24px;
 $section: 32px;
-$ink: #3b3a45;
-$muted: #626459;
+$ink: #30332a;
+$muted: #656956;
 $paper: #fffdf4;
 $line: #e2e4d8;
 $control: #858875;
-$olive: #637412;
-$deep: #4e5c14;
-$leaf: #f5facc;
-$pale: #f9faee;
+$olive: #657716;
+$deep: #4b5b13;
+$leaf: #e7efa9;
+$pale: #f6f8e9;
 $danger: #9c3b28;
 $width: 760px;
 
 :root {
   --side: #{$edge};
-  --target: 44px;
+  --target: 42px;
   font:
-    15px/1.65 "Noto Sans JP Variable",
+    100%/1.65 "Noto Sans JP Variable",
     system-ui,
     sans-serif;
   color: $ink;
-  background: white;
+  background: #fffffc;
   accent-color: $olive;
   caret-color: $olive;
   scrollbar-color: #c0c4b1 transparent;
@@ -108,7 +108,8 @@ header,
 .replying,
 .tabListTitle,
 .promptMeta,
-.editor > div {
+.composeTools,
+.sendNotice {
   display: flex;
   align-items: center;
   gap: $gap;
@@ -117,7 +118,7 @@ header,
   flex-wrap: wrap;
 }
 button {
-  --hover: #eeefe7;
+  --hover: #f0f1e8;
   min-height: var(--target);
   min-width: var(--target);
   max-width: 100%;
@@ -138,8 +139,8 @@ button {
   button:enabled:hover {
     background: var(--hover);
   }
-  .segments label:hover,
-  .tabList label:hover {
+  .segments label:has(input:enabled):hover,
+  .tabList label:has(input:enabled):hover {
     background: $pale;
   }
 }
@@ -172,7 +173,7 @@ input:disabled {
   border-color: $deep;
   color: white;
   font-weight: 650;
-  box-shadow: 0 2px 0 #424e16;
+  box-shadow: 0 1px 2px #313a201f;
 }
 [role="alert"],
 .warning {
@@ -359,7 +360,28 @@ header {
   display: none;
 }
 
+.conversation {
+  flex: 1;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.latest {
+  position: absolute;
+  left: 50%;
+  translate: -50%;
+  bottom: $gap;
+  padding: 0;
+  border-radius: 50%;
+  background: white;
+  border-color: $control;
+  box-shadow: 0 3px 10px #26350b1c;
+  color: $deep;
+}
 .chatLog {
+  overscroll-behavior: contain;
+  scroll-padding-block: $gap calc(var(--target) + 2 * #{$gap});
   overflow-anchor: none;
   padding: $panel var(--side);
 }
@@ -379,32 +401,56 @@ article {
   margin: auto;
   padding: $panel 0;
   h1 {
-    font-size: 1.8rem;
+    color: $deep;
+    font-size: 1.65rem;
     margin: $gap 0;
   }
   p {
     color: $muted;
     margin-bottom: $edge;
   }
-  button {
-    display: inline-flex;
-    margin: 4px;
-  }
+}
+.starters {
+  display: flex;
+  justify-content: center;
+  gap: $gap;
+  flex-wrap: wrap;
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.day {
+  align-self: center;
+  font-size: 0.8rem;
+  color: $muted;
 }
 .byline {
-  font-size: 0.9rem;
-  gap: 10px;
+  min-height: var(--target);
+  font-size: 0.875rem;
+  gap: $gap;
+  color: $deep;
   strong {
-    color: $deep;
+    min-width: 0;
   }
-  small {
+  time {
     flex: none;
-    font-size: 0.8rem;
+    font-size: 0.79rem;
+    color: $muted;
     font-variant-numeric: tabular-nums;
   }
   button {
     color: $muted;
     padding: 0;
+    flex: none;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .message:not(:hover, :focus-within) .byline button {
+    opacity: 0;
   }
 }
 .message {
@@ -422,6 +468,12 @@ article {
     overflow: auto;
     padding: $panel;
   }
+  :not(pre) > code {
+    font-size: 0.9em;
+    background: $pale;
+    border-radius: 4px;
+    padding: 2px 5px;
+  }
   table {
     display: block;
     overflow: auto;
@@ -434,19 +486,23 @@ article {
   }
 }
 .user {
+  display: flex;
+  align-items: end;
+  justify-content: flex-end;
+  gap: 12px;
   .byline {
     justify-content: flex-end;
   }
-  .byline strong {
-    color: $ink;
+  .byline button {
+    order: -1;
   }
   .body {
-    background: #f2f5df;
-    margin-left: auto;
+    background: #eff3d6;
+    min-width: 0;
     padding: 10px $panel;
     width: fit-content;
     max-width: 90%;
-    border-radius: $panel 4px $panel $panel;
+    border-radius: 18px 6px 18px 18px;
   }
 }
 .recovery {
@@ -476,31 +532,33 @@ article {
   white-space: pre-wrap;
 }
 .question {
-  background: #fbfcef;
-  border: 1px solid #dce2b8;
-  border-left: 4px solid $olive;
-  border-radius: 12px;
-  padding: 4px $panel $panel;
+  background: #fafbf1;
+  border: 1px solid #dce3b8;
+  border-radius: 16px;
+  padding: $gap $panel $panel;
   .promptText::first-line {
     font-weight: 650;
   }
 }
 .choices {
   margin-top: $panel;
-}
-.choices .reply {
-  border-color: transparent;
-  background: transparent;
-}
-.choices .reply[aria-pressed="true"] {
-  color: $deep;
-  text-decoration: underline;
-  text-underline-offset: 4px;
+  button {
+    text-align: left;
+  }
+  .reply {
+    border-color: transparent;
+    background: transparent;
+    &[aria-pressed="true"] {
+      background: #ebefd2;
+      color: $deep;
+    }
+  }
 }
 .composer {
   flex: none;
   width: min(calc(100% - var(--side) * 2), #{$width});
   padding: $gap 0 var(--side);
+  container-type: inline-size;
 }
 select,
 .promptDialog :is(input:not([type="radio"]), textarea) {
@@ -510,78 +568,162 @@ select,
   min-height: var(--target);
   padding: $gap 12px;
 }
-.composeTools {
-  min-height: var(--target);
-  margin-bottom: $gap;
-  font-size: 0.9rem;
-  select {
-    color: $deep;
-    font-weight: 550;
-  }
-  label {
-    display: flex;
-    align-items: center;
-    gap: $gap;
-    min-height: var(--target);
-    cursor: pointer;
-  }
-  .pending {
-    margin-left: auto;
-    color: $deep;
-    background: $leaf;
-    --hover: #eaf49e;
-  }
-}
-.replying {
-  min-width: 0;
-  flex: 1;
-  color: $deep;
+.sendNotice {
+  color: $muted;
+  font-size: 0.875rem;
+  padding: 0 $gap;
+  flex-wrap: wrap;
+  gap: 0 $gap;
   button {
-    flex: none;
-    padding: 0;
+    padding: 0 $gap;
+    color: $deep;
+    font-weight: 600;
   }
 }
 .editor {
   background: white;
-  border-radius: 18px;
+  border-radius: 20px;
   padding: 12px;
   border: 1px solid $control;
   box-shadow:
     0 2px 4px #424e1608,
-    0 10px 24px #424e160d;
+    0 6px 18px #424e160b;
   &:focus-within {
-    outline: 2px solid $olive;
-    outline-offset: 1px;
+    border-color: $olive;
+    box-shadow:
+      0 0 0 2px #becb6280,
+      0 6px 20px #424e160b;
   }
   textarea {
     display: block;
     background: transparent;
     border: 0;
     outline: none;
-    padding: 0 4px;
+    padding: 4px $gap;
     width: 100%;
     resize: none;
-    height: 56px;
-    line-height: 1.65;
-  }
-  > div {
-    justify-content: space-between;
+    field-sizing: content;
+    min-height: 40px;
+    max-height: min(22dvh, 180px);
+    line-height: 1.6;
   }
   button {
-    border-radius: 50%;
-    padding: 0;
     flex: none;
+    padding: 0;
+    border-radius: 50%;
   }
+  .preview {
+    padding: 0 $gap;
+    color: $muted;
+    img {
+      max-height: min(72px, 12dvh);
+      max-width: 30%;
+      border-radius: $gap;
+    }
+    small {
+      flex: 1;
+    }
+  }
+}
+.composeTools {
+  margin-top: 4px;
+  color: $deep;
   .attach {
-    color: $deep;
     background: $pale;
     --hover: #{$leaf};
   }
-  [type="submit"]:disabled {
-    box-shadow: none;
+  .pending {
+    gap: 5px;
+    padding: 0 12px;
+    border-radius: 24px;
+    background: $pale;
+    --hover: #{$leaf};
+  }
+  .target {
+    display: flex;
+    align-items: center;
+    position: relative;
+    min-width: 0;
+    select {
+      appearance: none;
+      field-sizing: content;
+      padding: 0 30px 0 10px;
+      border: 0;
+      font-size: 0.87rem;
+      font-weight: 550;
+      color: $deep;
+      background: transparent;
+      text-overflow: ellipsis;
+    }
+    svg {
+      position: absolute;
+      right: $gap;
+      pointer-events: none;
+    }
+  }
+  .fresh {
+    display: flex;
+    align-items: center;
+    gap: $gap;
+    min-height: var(--target);
+    cursor: pointer;
+    font-size: 0.875rem;
+    input {
+      margin: 0;
+      width: 16px;
+      height: 16px;
+    }
+  }
+  [type="submit"] {
+    margin-left: auto;
+    &:disabled {
+      border-color: transparent;
+      background: #ecefe5;
+      color: #707563;
+      box-shadow: none;
+      opacity: 1;
+    }
   }
 }
-
+@media (hover: hover) and (pointer: fine) {
+  .target select:enabled:hover {
+    background: $pale;
+  }
+}
+.replying {
+  min-width: 0;
+  flex: 1;
+  gap: 0;
+  button:first-child {
+    border-radius: 10px;
+    flex: 0 1 auto;
+    justify-content: flex-start;
+    padding-inline: $gap;
+    min-width: 0;
+  }
+}
+@container (max-width: 560px) {
+  .composeTools {
+    gap: 4px;
+    &:has(.fresh) {
+      flex-wrap: wrap;
+    }
+    .fresh {
+      order: -1;
+      width: 100%;
+      padding-inline: $gap;
+    }
+    .pending {
+      padding: 0 $gap;
+    }
+    .pending span {
+      display: none;
+    }
+    .target select {
+      width: 100%;
+    }
+  }
+}
 .promptDialog {
   width: min(544px, calc(100vw - var(--side) * 2));
   max-width: none;
@@ -797,11 +939,19 @@ table {
     display: none;
   }
 }
+@media (pointer: coarse), (max-width: 760px) {
+  :root {
+    --target: 48px;
+  }
+}
+@supports not (field-sizing: content) {
+  .editor textarea {
+    min-height: 3.7em;
+  }
+}
 @media (max-width: 760px) {
   :root {
     --side: #{$panel};
-    --target: 48px;
-    font-size: 16px;
   }
   .shell {
     grid-template-columns: minmax(0, 1fr);
@@ -845,23 +995,22 @@ table {
   .message {
     line-height: 1.7;
   }
-  .user .body {
-    max-width: 96%;
+  .user {
+    align-items: flex-end;
+    flex-direction: column-reverse;
+    gap: 0;
+    .body {
+      max-width: 96%;
+    }
+    .byline {
+      margin-bottom: -$gap;
+    }
   }
   .editor {
     padding: $gap;
   }
-  .editor textarea {
-    height: 48px;
-  }
-  .editor small {
-    font-size: 0.75rem;
-  }
   .composer {
     padding-bottom: $gap;
-  }
-  .composeTools {
-    font-size: 0.875rem;
   }
   .segments label {
     font-size: 0.86rem;
@@ -895,18 +1044,11 @@ table {
     padding: 4px 12px 12px;
   }
   .choices button,
-  .composeTools button,
   .actions button {
     padding: 6px $gap;
   }
   .segments label {
     font-size: 0.8rem;
-  }
-  .replying {
-    gap: 4px;
-  }
-  .byline {
-    gap: $gap;
   }
 }
 @media (max-height: 580px) {
@@ -917,13 +1059,10 @@ table {
   .composer {
     padding-block: 4px;
   }
-  .composeTools {
-    margin-bottom: 4px;
-  }
   .editor {
     padding: 4px;
   }
   .editor textarea {
-    height: var(--target);
+    min-height: 34px;
   }
 }

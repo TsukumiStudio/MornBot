@@ -1,4 +1,4 @@
-import type { Card, Message } from "../api";
+import type { Card, Message, Snapshot } from "../api";
 
 export function conversation(messages: Message[], cards: Card[]) {
   const byMessage = new Map<number, Card>();
@@ -20,4 +20,13 @@ export function conversation(messages: Message[], cards: Card[]) {
 
 export function canReply(card: Card) {
   return card.canReply ?? (card.kind !== "choice" || !card.options.length);
+}
+
+export function canUseGemini(
+  { key, enabled }: Pick<Snapshot, "key" | "enabled">,
+  remote: boolean,
+  kind = "chat",
+) {
+  // ホストでは通常の会話に限り、送信時に有料 API の有効化を確認できる。
+  return key && (enabled || (!remote && kind === "chat"));
 }
