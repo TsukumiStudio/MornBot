@@ -1,0 +1,97 @@
+import { afterEach, it, expect, vi } from "vitest";
+import { mkdtempSync, rmSync, symlinkSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { Store } from "./store";
+import { Deck } from "./deck";
+import { Runtime } from "./runtime";
+import { charge, flash, pro, declarations } from "./agent";
+const roots: string[] = [];
+function setup() {
+  const root = mkdtempSync(join(tmpdir(), "morn-test-"));
+  roots.push(root);
+  const db = new Store(":memory:");
+  const call = vi.fn(async (cmd: string, _args?: any): Promise<any> =>
+    cmd === "list_tabs" ? { tabs: [] } : { inputs: [] },
+  );
+  const rt = new Runtime(db, root, new Deck(call));
+  rt.enabled = true;
+  db.run("INSERT INTO bots VALUES('B')");
+  return { db, rt, call, root };
+}
+afterEach(() => {
+  for (const root of roots.splice(0))
+    rmSync(root, { recursive: true, force: true });
+});
+it("ツール数と価格を固定", () => {
+  expect(declarations).toHaveLength(18);
+  expect(charge(flash, 8000, 400, 6000)).toBe(1780);
+  expect(charge(pro, 8000, 400, 0, true)).toBe(7500);
+});
+it("同じ bot の連続実行と全体停止で予約を拒否", () => {
+  const { rt } = setup();
+  for (let i = 0; i < 10; i++) rt.ai.reserve("B", flash);
+  expect(() => rt.ai.reserve("B", flash)).toThrow();
+  rt.s.set("paused", "1");
+  expect(() => rt.ai.reserve("MornBot", flash)).toThrow();
+});
+it("定時処理は無変化時に起動せず、未回答があれば再掲", async () => {
+  const { rt, db } = setup();
+  const infer = vi.spyOn(rt, "infer").mockResolvedValue();
+  db.run(
+    "INSERT INTO routines(bot,cron,prompt) VALUES('B','0 8,20 * * *','報告')",
+  );
+  await rt.tick(1);
+  await rt.tick(1);
+  expect(infer).not.toHaveBeenCalled();
+  db.add("B", "依頼", "user");
+  await rt.tick(1);
+  await rt.tick(1);
+  expect(infer).toHaveBeenCalledTimes(1);
+  db.ask("B", "chat", "質問", ["A"]);
+  await rt.tick(1);
+  expect(infer).toHaveBeenCalledTimes(2);
+});
+it("記録は担当内に限り他者からは読取のみ", async () => {
+  const { rt, root } = setup();
+  await rt.tool(
+    "B",
+    {
+      name: "write_record",
+      args: { filename: "notes.md", content: "決定", bot_name: "MornBot" },
+    },
+    0,
+  );
+  expect(rt.record("B", "notes.md")).toContain("決定");
+  expect(() => rt.record("B", "../notes.md")).toThrow();
+  symlinkSync(root, join(root, "bot-records", "B", "bad.md"));
+  expect(() => rt.record("B", "bad.md", "追記")).toThrow();
+});
+it("別担当や重複イベントは無視し本文はタブから取得", async () => {
+  const { db, rt, call } = setup();
+  db.run("INSERT INTO jobs VALUES('B','x','req',2,'working')");
+  const tab = { owner: "B", id: "x", agent: "codex" };
+  const event = { event: "state", state: "done", tab, answer: "偽" };
+  call.mockImplementation(async (cmd) =>
+    cmd === "list_tabs"
+      ? { tabs: [tab] }
+      : { tab, state: "done", seq: 2, answer: "正" },
+  );
+  await rt.event({ ...event, tab: { ...tab, owner: "C" } });
+  expect(call).not.toHaveBeenCalled();
+  await Promise.all([rt.event(event), rt.event(event)]);
+  expect(db.history("B").map((m) => m.text)).toEqual(["【完了】正"]);
+});
+it("保留連絡と即時連絡を分け、連鎖上限を設ける", async () => {
+  const { rt, db } = setup();
+  const fn = vi.spyOn(rt, "infer").mockResolvedValue();
+  const args = { target_bot_id: "B", message: "共有", priority: false };
+  await rt.tool("MornBot", { name: "send_to_agent", args }, 1);
+  expect(fn).not.toHaveBeenCalled();
+  args.priority = true;
+  await rt.tool("MornBot", { name: "send_to_agent", args }, 1);
+  expect(fn).toHaveBeenCalledTimes(1);
+  await expect(
+    rt.tool("MornBot", { name: "send_to_agent", args }, 5),
+  ).rejects.toThrow();
+});

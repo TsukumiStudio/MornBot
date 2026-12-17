@@ -10,10 +10,11 @@ export function allowed(
   dailyCalls: number,
   monthlyCalls: number,
   recent: number,
+  amount = 6000,
 ) {
   return (
-    day + 6000 <= 3000000 &&
-    month + 6000 <= 70000000 &&
+    day + amount <= 3000000 &&
+    month + amount <= 70000000 &&
     dailyCalls < 1500 &&
     monthlyCalls < 40000 &&
     recent < 10
