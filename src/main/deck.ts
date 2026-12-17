@@ -18,31 +18,34 @@ export type Wire = (
   cmd: string,
   body?: Record<string, unknown>,
 ) => Promise<any>;
-export const wire: Wire = (cmd, body = {}) =>
-  new Promise((resolve, reject) => {
-    const socket = connect(join(homedir(), ".mdeck", "mdeck.sock"));
-    let data = "";
-    socket.setEncoding("utf8");
-    socket.setTimeout(8000, () => socket.destroy());
-    socket.on("connect", () =>
-      socket.write(JSON.stringify({ ...body, cmd }) + "\n"),
-    );
-    socket.on("error", () => reject(Error("mdeck 未接続")));
-    socket.on("close", () => reject(Error("mdeck 通信終了")));
-    socket.on("data", (chunk) => {
-      data += chunk;
-      if (data.length > 4000000) return socket.destroy();
-      if (!data.includes("\n")) return;
-      socket.destroy();
-      try {
-        const v = JSON.parse(data.split("\n")[0]);
-        if (v.ok) resolve(v);
-        else reject(Error("mdeck が操作を拒否しました"));
-      } catch {
-        reject(Error("mdeck 応答エラー"));
-      }
+export function socketWire(path: string): Wire {
+  return (cmd, body = {}) =>
+    new Promise((resolve, reject) => {
+      const socket = connect(path);
+      let data = "";
+      socket.setEncoding("utf8");
+      socket.setTimeout(8000, () => socket.destroy());
+      socket.on("connect", () =>
+        socket.write(JSON.stringify({ ...body, cmd }) + "\n"),
+      );
+      socket.on("error", () => reject(Error("mdeck 未接続")));
+      socket.on("close", () => reject(Error("mdeck 通信終了")));
+      socket.on("data", (chunk) => {
+        data += chunk;
+        if (data.length > 4000000) return socket.destroy();
+        if (!data.includes("\n")) return;
+        socket.destroy();
+        try {
+          const v = JSON.parse(data.split("\n")[0]);
+          if (v.ok) resolve(v);
+          else reject(Error("mdeck が操作を拒否しました"));
+        } catch {
+          reject(Error("mdeck 応答エラー"));
+        }
+      });
     });
-  });
+}
+export const wire = socketWire(join(homedir(), ".mdeck", "mdeck.sock"));
 export function relevant(e: any) {
   return (
     e?.event === "choices" ||
