@@ -96,7 +96,7 @@ type Execute = (
   depth: number,
 ) => Promise<unknown>;
 export class Agent {
-  caches = new Map<string, Promise<string | undefined>>();
+  caches = new Map<string, Promise<string>>();
   constructor(
     public s: Store,
     public execute: Execute,
@@ -138,8 +138,17 @@ export class Agent {
   client() {
     return new GoogleGenAI({
       apiKey: this.credential(),
-      httpOptions: { timeout: 45000, retryOptions: { attempts: 1 } },
+      httpOptions: {
+        apiVersion: "v1beta",
+        timeout: 45000,
+        retryOptions: { attempts: 1 },
+      },
     });
+  }
+  reject(id: number, e: any) {
+    if ([400, 401, 402, 403, 404, 429].includes(e?.status))
+      this.s.run("UPDATE usage SET amount=0 WHERE rowid=?", id);
+    if ([401, 402, 403, 429].includes(e?.status)) throw e;
   }
   async cache(
     ai: GoogleGenAI,
@@ -148,11 +157,12 @@ export class Agent {
     base: GenerateContentConfig,
   ) {
     const hash = createHash("sha256")
+      .update(this.credential())
       .update(JSON.stringify({ model, base }))
       .digest("hex");
     const saved = JSON.parse(this.s.get("cache" + hash) || "{}");
-    if (saved.until > Date.now() + 60000)
-      return saved.name as string | undefined;
+    if (saved.name && saved.until > Date.now() + 60000)
+      return saved.name as string;
     let current = this.caches.get(hash);
     if (!current) {
       current = (async () => {
@@ -178,13 +188,9 @@ export class Agent {
             JSON.stringify({ name: result.name, until: Date.now() + 3590000 }),
           );
           return result.name;
-        } catch {
-          this.s.set(
-            "cache" + hash,
-            JSON.stringify({ until: Date.now() + 900000 }),
-          );
-          this.s.add(b, "共有キャッシュを作成できません。通常入力で続けます。");
-          return undefined;
+        } catch (e: any) {
+          this.reject(id, e);
+          throw new Error("cache");
         }
       })().finally(() => this.caches.delete(hash));
       this.caches.set(hash, current);
@@ -280,10 +286,15 @@ export class Agent {
         throw Error("context");
       const id = this.reserve(b, model);
       if (batch) {
-        const job = await ai.batches.create({
-          model,
-          src: [{ contents, config }],
-        });
+        const job = await ai.batches
+          .create({
+            model,
+            src: [{ contents, config }],
+          })
+          .catch((e) => {
+            this.reject(id, e);
+            throw e;
+          });
         if (!job.name) throw Error();
         this.s.run(
           "INSERT INTO batches VALUES(?,?,?,?)",
@@ -295,7 +306,12 @@ export class Agent {
         this.s.add(b, "【作業中】一括処理を受け付けました");
         return;
       }
-      const res = await ai.models.generateContent({ model, contents, config });
+      const res = await ai.models
+        .generateContent({ model, contents, config })
+        .catch((e) => {
+          this.reject(id, e);
+          throw e;
+        });
       this.settle(id, model, res.usageMetadata, mode === "flex");
       const calls = res.functionCalls ?? [];
       if (!this.enabled()) throw Error("limit");

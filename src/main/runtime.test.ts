@@ -98,23 +98,19 @@ it("保留連絡と即時連絡を分け、連鎖上限を設ける", async () =
 it("共有キャッシュを再利用し、チャットから依頼承認カードまでつなぐ", async () => {
   const { rt, call, db } = setup();
   rt.ai.credential = () => "test-only";
-  const create = vi
-    .fn()
-    .mockResolvedValue({
-      name: "cachedContents/test",
-      usageMetadata: { totalTokenCount: 2000 },
-    });
-  const generateContent = vi
-    .fn()
-    .mockResolvedValue({
-      candidates: [{ content: { role: "model" } }],
-      functionCalls: [{ name: "mdeck_send", args: { text: "状況を調査" } }],
-      usageMetadata: {
-        totalTokenCount: 3200,
-        promptTokenCount: 3000,
-        cachedContentTokenCount: 2000,
-      },
-    });
+  const create = vi.fn().mockResolvedValue({
+    name: "cachedContents/test",
+    usageMetadata: { totalTokenCount: 2000 },
+  });
+  const generateContent = vi.fn().mockResolvedValue({
+    candidates: [{ content: { role: "model" } }],
+    functionCalls: [{ name: "mdeck_send", args: { text: "状況を調査" } }],
+    usageMetadata: {
+      totalTokenCount: 3200,
+      promptTokenCount: 3000,
+      cachedContentTokenCount: 2000,
+    },
+  });
   rt.ai.client = () =>
     ({
       models: {
@@ -144,3 +140,31 @@ it("共有キャッシュを再利用し、チャットから依頼承認カー�
   ).rejects.toThrow();
   expect(call.mock.calls.filter(([c]) => c === "send")).toHaveLength(1);
 });
+it.each([401, 402, 403, 404, 429])(
+  "キャッシュの HTTP %i で通常推論を呼ばず、保留連絡を残す",
+  async (status) => {
+    const { rt, db } = setup();
+    db.run(
+      "INSERT INTO inbox(bot,text,priority,depth) VALUES('B','未処理',1,1)",
+    );
+    db.set("paid", "1");
+    const countTokens = vi.fn(),
+      generateContent = vi.fn();
+    rt.ai.credential = () => "test-only";
+    rt.ai.client = () =>
+      ({
+        caches: { create: vi.fn().mockRejectedValue({ status }) },
+        models: { countTokens, generateContent },
+      }) as any;
+    await rt.infer("B", "試験");
+    expect(countTokens).not.toHaveBeenCalled();
+    expect(generateContent).not.toHaveBeenCalled();
+    expect(db.totals("B").month).toBe(0);
+    expect(db.one("SELECT priority FROM inbox").priority).toBe(0);
+    expect(db.history("B").at(-1)?.text).toContain("【停止】");
+    if ([401, 402, 403].includes(status)) {
+      expect(rt.enabled).toBe(false);
+      expect(db.get("paid")).toBe("0");
+    }
+  },
+);

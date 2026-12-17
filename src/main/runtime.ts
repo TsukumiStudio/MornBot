@@ -271,7 +271,6 @@ export class Runtime {
     );
     const bot = this.definitions.get(b);
     try {
-      for (const m of mail) this.s.run("DELETE FROM inbox WHERE id=?", m.id);
       const task = [bot?.role, ...mail.map((m) => m.text), text]
         .filter(Boolean)
         .join("\n");
@@ -283,7 +282,30 @@ export class Runtime {
         Math.max(0, ...mail.map((m) => m.depth)),
         image,
       );
+      for (const m of mail) this.s.run("DELETE FROM inbox WHERE id=?", m.id);
     } catch (e: any) {
+      for (const m of mail)
+        this.s.run("UPDATE inbox SET priority=0 WHERE id=?", m.id);
+      if ([401, 402, 403].includes(e.status)) {
+        this.enabled = false;
+        this.s.set("paid", "0");
+        this.s.add(
+          b,
+          e.status === 402
+            ? "【停止】Google が課金を拒否しました。残高と支出上限を確認後、設定から Gemini を再度有効にしてください。"
+            : "【停止】Gemini API の認証または権限を確認してください。",
+        );
+        return;
+      }
+      if (e.message === "cache" || e.status === 429) {
+        this.s.add(
+          b,
+          e.status === 429
+            ? "【停止】Gemini API の利用枠を超えました。"
+            : "【停止】共有キャッシュを作成できないため推論を見送りました。",
+        );
+        return;
+      }
       this.s.add(
         b,
         e.message === "limit"
