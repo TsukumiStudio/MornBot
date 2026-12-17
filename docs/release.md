@@ -8,6 +8,12 @@
 
 ## macOS
 
+配布時は `npm run pack` を使う。ローカルのキーチェーンに秘密鍵付きの Developer ID Application 証明書、秘密ストアに公証用の App Store Connect API キーが必要。複数のチームの証明書が見つかると停止する。
+
+成功時だけ `dist/release/MornBot-<バージョン>-mac-<アーキテクチャ>/` にアプリと ZIP が揃う。既存の配布物は上書きしない。同じバージョンの再ビルドが必要なら、前の出力を退避してから実行する。GitHub Actions の Mac ジョブはビルドだけを確認し、未署名の成果物は配布しない。
+
+`npm run verify:mac -- <パス>` で配布前やダウンロード後の検証をやり直せる。ZIP は一時フォルダに展開し、検証用コピーにダウンロード属性を付ける。検証に失敗した場合は属性を削除したり、セキュリティ設定を変更したりせず、該当工程を修正して作り直す。
+
 - Electron のヘルパーとフレームワークも Developer ID Application で署名する。Hardened Runtime とタイムスタンプを有効にして、署名後に codesign の deep・strict 検証を通す。
 - 署名済みアプリを ditto の keepParent 付きで ZIP にまとめて Apple 公証に提出する。Accepted の後、元のアプリにチケットを staple して validate する。配布用 ZIP はチケット添付後に作り直す。
 - 配布用 ZIP を展開し、codesign、Gatekeeper の実行可否、起動、SQLite 作成を確認する。
