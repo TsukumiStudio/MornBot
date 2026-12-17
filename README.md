@@ -10,8 +10,8 @@ Node.js 24.22.1 以上と npm を使用する。依存関係は `npm ci` で復�
 | --- | --- |
 | `npm run dev` | Electron と Vue の開発 |
 | `npm run check` | ESLint、Vitest、型検査、ビルド |
-| `npm run pack` | Mac 版を署名・公証し、検証したアプリと ZIP を dist/release に出力 |
-| `npm run pack:dmg` | 署名済み Mac 版を DMG に収め、DMG 自体も署名・公証して検証 |
+| `npm run pack` | Mac 版のアプリと配布用 DMG を署名・公証し、検証して dist/release に出力 |
+| `npm run pack:dmg` | 既存の署名・公証済みアプリから DMG 作成工程だけを再実行 |
 | `npm run verify:mac -- <パス>` | 現在のバージョンの .app、.zip、.dmg の署名と公証を検証 |
 | `npm run windows` | Windows 用の NSIS インストーラーを作成 |
 | `npm run mobile` | Vue のビルドを iOS と Android に同期 |

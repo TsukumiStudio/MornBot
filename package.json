@@ -13,7 +13,7 @@
     "build": "vue-tsc --noEmit && electron-vite build",
     "start": "electron-vite preview",
     "test": "vitest run",
-    "pack": "npm run check && node scripts/release-mac.mjs",
+    "pack": "npm run check && node scripts/release-mac.mjs && npm run pack:dmg",
     "mobile": "npm run build && cap sync",
     "windows": "npm run build && electron-builder --win nsis",
     "lint": "eslint src",
