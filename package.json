@@ -12,12 +12,14 @@
     "dev": "electron-vite dev",
     "build": "vue-tsc --noEmit && electron-vite build",
     "start": "electron-vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "pack": "npm run build && electron-builder --mac --dir"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
     "@vitejs/plugin-vue": "^6.1.1",
     "electron": "^44.13.2",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^5.0.0",
     "node": "^24.24.0",
     "prettier": "^3.10.3",
@@ -32,5 +34,13 @@
     "@lucide/vue": "^1.94.0",
     "vue": "3.5",
     "vue-router": "^4.6.5"
+  },
+  "build": {
+    "appId": "com.tsukumistudio.mornbot",
+    "files": [
+      "out/main/**",
+      "out/preload/**",
+      "out/renderer/**"
+    ]
   }
 }
