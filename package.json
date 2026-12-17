@@ -1,0 +1,36 @@
+{
+  "name": "mornbot",
+  "productName": "MornBot",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "main": "out/main/index.js",
+  "engines": {
+    "node": ">=24.22.1"
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "vue-tsc --noEmit && electron-vite build",
+    "start": "electron-vite preview",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "electron": "^44.13.2",
+    "electron-vite": "^5.0.0",
+    "node": "^24.24.0",
+    "prettier": "^3.10.3",
+    "sass": "^1.109.0",
+    "typescript": "5.9",
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12",
+    "vue-tsc": "^3.4.2"
+  },
+  "dependencies": {
+    "@google/genai": "^3.11.1",
+    "@lucide/vue": "^1.94.0",
+    "vue": "3.5",
+    "vue-router": "^4.6.5"
+  }
+}
