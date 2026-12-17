@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Deck, question, safe } from "./deck";
+import { Deck, DeckError, SendRefused, question, safe } from "./deck";
 import { Store } from "./store";
 export class Jobs {
   locks = new Set<string>();
@@ -10,7 +10,10 @@ export class Jobs {
     d.binding = (b) => s.binding(b);
   }
   async exclusive(b: string, fn: () => Promise<void>) {
-    if (this.locks.has(b)) throw Error("処理中");
+    if (this.locks.has(b))
+      throw new DeckError(
+        "担当タブの処理中です。少し待ってからもう一度お試しください。",
+      );
     this.locks.add(b);
     try {
       await fn();
@@ -20,8 +23,12 @@ export class Jobs {
   }
   async start(b: string, text: string, fresh = false) {
     const t = await this.d.owned(b);
-    if (!safe(text) || this.s.one("SELECT bot FROM jobs WHERE bot=?", b))
-      throw Error("送信不可");
+    if (!safe(text))
+      throw new DeckError("機密情報や危険な操作を含むため送れません。");
+    if (this.s.one("SELECT bot FROM jobs WHERE bot=?", b))
+      throw new DeckError(
+        "前の依頼が作業中です。完了後にもう一度お試しください。",
+      );
     const rid = randomUUID();
     let sent = false;
     try {
@@ -39,6 +46,10 @@ export class Jobs {
       await this.poll(b, 400).catch(() => {});
     } catch (e) {
       if (!sent) throw e;
+      if (e instanceof SendRefused) {
+        this.s.run("DELETE FROM jobs WHERE bot=? AND rid=?", b, rid);
+        throw e;
+      }
       this.s.run("UPDATE jobs SET state='unknown' WHERE bot=?", b);
       this.s.add(
         b,

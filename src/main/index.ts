@@ -16,7 +16,7 @@ import { Store } from "./store";
 import { Runtime } from "./runtime";
 import { listen, webhook, url, type Rpc } from "./network";
 import { key, saveKey } from "./agent";
-import { safe } from "./deck";
+import { DeckError, safe } from "./deck";
 let tray: Tray | undefined,
   quitting = false;
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -296,8 +296,9 @@ else
           return "機密情報や危険な操作を含むため送れません";
         await rt.act(b, a);
         return "";
-      } catch {
+      } catch (e) {
         if (method === "load") throw Error("取得失敗");
+        if (e instanceof DeckError) return e.message;
         return "操作できません。担当・接続・実行状態を確認してください。";
       }
     };

@@ -341,3 +341,57 @@ it("新規タブは返された ID を割り当て、作業中の付け替えを
   ).rejects.toThrow();
   expect(db.binding("B")?.tab).toBe("new");
 });
+
+it("承認では旧版の別件指定があっても担当タブの会話を消さない", async () => {
+  const { rt, db, call } = setup();
+  db.run("INSERT INTO bindings VALUES('B','x','B','tab')");
+  const tab = { owner: "B", id: "x", state: "done", agent: "codex" };
+  call.mockImplementation(async (cmd, args) => {
+    if (cmd === "list_tabs") return { tabs: [tab] };
+    if (args?.text === "/clear") throw Error("初期化は禁止");
+    if (cmd === "send") return { expect_seq: 3 };
+    return { tab, state: "working", seq: 2 };
+  });
+  const text = "タブ選択画面の配色を tsukumistudio.com に合わせて";
+  await rt.tool("B", { name: "mdeck_send", args: { text, fresh: true } }, 0);
+  const card = db.one("SELECT id,data FROM cards");
+  expect(JSON.parse(card.data)).toEqual({ text });
+  db.run("UPDATE cards SET data=?", JSON.stringify({ text, fresh: true }));
+  await rt.act("B", { kind: "answer", id: card.id, n: 0 });
+  expect(call.mock.calls.filter(([cmd]) => cmd === "send")).toEqual([
+    [
+      "send",
+      expect.objectContaining({
+        tab: "x",
+        text: expect.stringContaining(text),
+      }),
+    ],
+  ]);
+  expect(db.one("SELECT seq FROM jobs").seq).toBe(3);
+});
+
+it("作業中の依頼は理由を示して保留し、同じ承認から一度だけ送れる", async () => {
+  const { rt, db, call } = setup();
+  db.run("INSERT INTO bindings VALUES('B','x','B','tab')");
+  const tab = { owner: "B", id: "x", state: "working", agent: "codex" };
+  call.mockImplementation(async (cmd) =>
+    cmd === "list_tabs"
+      ? { tabs: [tab] }
+      : cmd === "send"
+        ? { expect_seq: 3 }
+        : { tab, state: "working", seq: 2 },
+  );
+  await rt.tool("B", { name: "mdeck_send", args: { text: "調査" } }, 0);
+  const action = {
+    kind: "answer",
+    id: db.one("SELECT id FROM cards").id,
+    n: 0,
+  };
+  await expect(rt.act("B", action)).rejects.toThrow("作業中");
+  expect(db.one("SELECT answer FROM cards").answer).toBeNull();
+  expect(call.mock.calls.every(([cmd]) => cmd === "list_tabs")).toBe(true);
+  tab.state = "done";
+  await rt.act("B", action);
+  await expect(rt.act("B", action)).rejects.toThrow("回答済み");
+  expect(call.mock.calls.filter(([cmd]) => cmd === "send")).toHaveLength(1);
+});

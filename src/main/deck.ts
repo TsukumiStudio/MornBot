@@ -3,6 +3,31 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { mask } from "./policy";
+// 外部から届くエラー本文は画面に出さない。
+export class DeckError extends Error {}
+export class SendRefused extends DeckError {}
+function refusal(code: unknown) {
+  switch (code) {
+    case "busy":
+      return new SendRefused(
+        "担当タブが作業中です。完了後にもう一度お試しください。",
+      );
+    case "not_ready":
+      return new SendRefused(
+        "担当タブを起動中です。起動後にもう一度お試しください。",
+      );
+    case "tab_waiting":
+      return new SendRefused(
+        "担当タブが回答待ちです。先に質問に回答してください。",
+      );
+    case "no_such_tab":
+      return new DeckError(
+        "担当タブが見つかりません。割り当てを確認してください。",
+      );
+    default:
+      return new DeckError("mdeck が操作を拒否しました。");
+  }
+}
 export interface Tab {
   id: string;
   owner: string;
@@ -28,8 +53,14 @@ export function socketWire(path: string): Wire {
       socket.on("connect", () =>
         socket.write(JSON.stringify({ ...body, cmd }) + "\n"),
       );
-      socket.on("error", () => reject(Error("mdeck 未接続")));
-      socket.on("close", () => reject(Error("mdeck 通信終了")));
+      socket.on("error", () =>
+        reject(
+          new DeckError("mdeck に接続できません。ホストで起動してください。"),
+        ),
+      );
+      socket.on("close", () =>
+        reject(new DeckError("mdeck との接続が切れました。")),
+      );
       socket.on("data", (chunk) => {
         data += chunk;
         if (data.length > 4000000) return socket.destroy();
@@ -38,9 +69,9 @@ export function socketWire(path: string): Wire {
         try {
           const v = JSON.parse(data.split("\n")[0]);
           if (v.ok) resolve(v);
-          else reject(Error("mdeck が操作を拒否しました"));
+          else reject(refusal(v.error?.code));
         } catch {
-          reject(Error("mdeck 応答エラー"));
+          reject(new DeckError("mdeck の応答を読み取れません。"));
         }
       });
     });
@@ -99,7 +130,8 @@ export class Deck {
   }
   async owned(bot: string, id?: string) {
     const binding = this.binding(bot);
-    if (!binding || (id && binding.tab !== id)) throw Error("タブ未割り当て");
+    if (!binding || (id && binding.tab !== id))
+      throw new DeckError("mdeck のタブを割り当ててください。");
     const matches = (await this.list()).filter((t) => t.id === binding.tab);
     const t = matches[0];
     if (
@@ -107,7 +139,9 @@ export class Deck {
       !eligible(t) ||
       (t.owner ?? "") !== binding.owner
     )
-      throw Error("担当タブを一意に特定できません");
+      throw new DeckError(
+        "担当タブが見つからないか、所有者や権限が変わりました。割り当てを確認してください。",
+      );
     return t;
   }
   async dispatch(
@@ -121,8 +155,16 @@ export class Deck {
     const payload = request(bot, text);
     const ready = async () => {
       const t = await this.owned(bot, id);
-      if (t.busy || !["idle", "done"].includes(t.state))
-        throw Error("タブは待機中ではありません");
+      if (t.state === "auth_required")
+        throw new DeckError("mdeck の担当タブでログインしてください。");
+      if (t.state === "waiting" || t.state === "blocked")
+        throw refusal("tab_waiting");
+      if (t.state === "starting") throw refusal("not_ready");
+      if (t.busy || t.state === "working") throw refusal("busy");
+      if (!["idle", "done"].includes(t.state))
+        throw new DeckError(
+          "担当タブの状態を確認できません。mdeck を確認してください。",
+        );
       return t;
     };
     const tab = await ready();
@@ -138,14 +180,15 @@ export class Deck {
         if ((await this.owned(bot, id)).state === "idle") break;
       }
       if ((await ready()).state !== "idle")
-        throw Error("初期化を確認できません");
+        throw new DeckError(
+          "タブの初期化を確認できず、依頼を送りませんでした。",
+        );
     }
     await ready();
     beforeSend();
     const r = await this.call("send", {
       tab: id,
       text: payload,
-      force: true,
       wait: false,
       request_id: rid,
     });

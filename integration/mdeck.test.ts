@@ -66,11 +66,40 @@ it.skipIf(
         text: "接続を確認",
       });
       expect(db.one("select seq from jobs")?.seq).toBe(1);
+      await expect(
+        call("send", { tab: tab.id, text: "割り込み", wait: false }),
+      ).rejects.toThrow("作業中");
       await hook("Stop");
       await expect
         .poll(() => db.history(owner).at(-1)?.text, { timeout: 5000 })
         .toBe("【完了】検証完了");
       expect(db.one("select count(*) n from jobs").n).toBe(0);
+      rt.enabled = true;
+      await rt.tool(
+        owner,
+        {
+          name: "mdeck_send",
+          args: { text: "配色を調整", fresh: true },
+        },
+        0,
+      );
+      const card = db.one("SELECT id FROM cards WHERE answer IS NULL");
+      await rt.act(owner, { kind: "answer", id: card.id, n: 0 });
+      expect(db.one("SELECT tab, seq FROM jobs")).toMatchObject({
+        tab: tab.id,
+        seq: 2,
+      });
+      await hook("Stop");
+      await expect.poll(() => db.one("SELECT count(*) n FROM jobs").n).toBe(0);
+      const { inputs } = await call("list_inputs", { tab: tab.id });
+      expect(
+        inputs
+          .filter((x: { kind: string }) => x.kind === "send")
+          .map((x: { text: string }) => x.text),
+      ).toEqual([
+        expect.stringContaining("接続を確認"),
+        expect.stringContaining("配色を調整"),
+      ]);
       expect(db.totals(owner).calls).toBe(0);
     } finally {
       listener.close();

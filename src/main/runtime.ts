@@ -15,7 +15,7 @@ import cron, { type ScheduledTask } from "node-cron";
 import type { FunctionCall } from "@google/genai";
 import type { Action, Snapshot, AgentPrompt } from "../api";
 import { Agent, flash, pro, key } from "./agent";
-import { Deck, eligible, safe, relevant } from "./deck";
+import { Deck, DeckError, eligible, safe, relevant } from "./deck";
 import { Jobs } from "./jobs";
 import { Store } from "./store";
 import { mask } from "./policy";
@@ -394,7 +394,7 @@ export class Runtime {
           "dispatch",
           "mdeck に依頼しますか？\n" + text,
           ["依頼する", "取り消す"],
-          { text, fresh: a.fresh === true },
+          { text },
         );
         return "承認待ち";
       case "mdeck_choose":
@@ -622,7 +622,8 @@ export class Runtime {
       this.configure();
       return;
     }
-    if (this.paused) throw Error();
+    if (this.paused)
+      throw new DeckError("停止中です。設定から推論を再開してください。");
     if (a.kind === "chat" && text && this.enabled && !this.active.has(b)) {
       if (
         a.image &&
@@ -664,7 +665,7 @@ export class Runtime {
         b,
         a.id,
       );
-      if (!c) throw Error();
+      if (!c) throw new DeckError("回答済みか、受付が終了しています。");
       const opts = JSON.parse(c.options),
         data = JSON.parse(c.data),
         n = a.n ?? -1;
@@ -672,7 +673,7 @@ export class Runtime {
       if (typeof answer !== "string" || !answer) throw Error();
       if (c.kind === "choice") await this.jobs.choose(b, data, n, text);
       else if (c.kind === "dispatch" && n === 0)
-        await this.jobs.start(b, data.text, data.fresh);
+        await this.jobs.start(b, data.text);
       else if (c.kind === "operation" && n === 0) await this.operation(b, data);
       else if (c.kind === "chat" || n === -1) {
         if (!this.enabled || this.active.has(b)) throw Error();
