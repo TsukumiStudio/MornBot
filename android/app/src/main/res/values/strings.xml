@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MornBot</string>
+    <string name="title_activity_main">MornBot</string>
+    <string name="package_name">com.tsukumistudio.mornbot</string>
+    <string name="custom_url_scheme">com.tsukumistudio.mornbot</string>
+</resources>
