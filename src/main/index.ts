@@ -106,7 +106,7 @@ else
         status = await checkRelease();
       } catch {
         status =
-          "更新を確認できません。通信と GitHub CLI のログイン、リポジトリの閲覧権限を確認してください。";
+          "更新を確認できません。通信状況を確認し、時間をおいて再試行してください。";
       } finally {
         checking = false;
         win.webContents.send("changed");
