@@ -7,8 +7,8 @@ import {
   MessagesSquare,
   Wallet,
   Plus,
-  Check,
-  Copy,
+  Reply,
+  X,
   Settings,
   Menu,
   Square,
@@ -21,9 +21,8 @@ import {
 import { PushNotifications } from "@capacitor/push-notifications";
 import { Capacitor } from "@capacitor/core";
 import { Haptics } from "@capacitor/haptics";
-import { Share } from "@capacitor/share";
-import MarkdownIt from "markdown-it";
-import DOMPurify from "dompurify";
+import ChatLog from "./ChatLog.vue";
+import { canReply } from "./chat";
 import type { Snapshot, Action } from "../api";
 import {
   api,
@@ -40,26 +39,20 @@ import {
   clientOnly,
   switchMode,
 } from "./client";
-const md = new MarkdownIt({ html: false, breaks: true }).disable([
-  "image",
-  "link",
-  "autolink",
-]);
-const render = (text: string) => DOMPurify.sanitize(md.render(text));
 const state = ref<Snapshot>(),
   bot = ref("MornBot"),
   query = ref(""),
   draft = ref(""),
   error = ref(""),
   busy = ref(false),
-  log = ref<HTMLElement>(),
-  copied = ref(-1);
+  log = ref<InstanceType<typeof ChatLog>>(),
+  editor = ref<HTMLTextAreaElement>(),
+  replyId = ref<number>();
 const page = ref("chat"),
   menu = ref(false),
   mode = ref("default"),
   fresh = ref(false),
   apiKey = ref(""),
-  custom = ref<Record<number, string>>({}),
   photo = ref(""),
   file = ref<HTMLInputElement>();
 const agentDialog = ref<HTMLDialogElement>();
@@ -154,7 +147,35 @@ const visible = computed(() =>
     b.toLowerCase().includes(query.value.toLowerCase()),
   ),
 );
-const drafts = new Map<string, string>();
+const drafts = new Map<string, { text: string; reply?: number }>();
+const replying = computed(() =>
+  pending.value.find((c) => c.id === replyId.value),
+);
+const canSend = computed(() => {
+  const s = state.value;
+  if (!s || busy.value || offline.value || !draft.value.trim() || s.paused)
+    return false;
+  if (replyId.value && (!replying.value || !canReply(replying.value)))
+    return false;
+  if (replying.value?.kind === "choice") return true;
+  if (!replyId.value && mode.value === "deck") return s.connected && !s.running;
+  return s.key && !s.thinking;
+});
+function reply(id?: number) {
+  replyId.value = id;
+  nextTick(() => editor.value?.focus());
+}
+let lastJump: number | undefined;
+function jumpToQuestion() {
+  const cards = pending.value;
+  const next = cards[cards.findIndex((c) => c.id === lastJump) + 1] ?? cards[0];
+  if (!next) return;
+  lastJump = next.id;
+  document
+    .getElementById("question-" + next.id)
+    ?.scrollIntoView({ block: "center" });
+}
+
 let generation = 0;
 async function load(name = bot.value, listTabs = false) {
   if (!connected.value || locked.value) return;
@@ -162,15 +183,15 @@ async function load(name = bot.value, listTabs = false) {
   try {
     const result = await api.load(name, listTabs || !!tabDialog.value?.open);
     if (id !== generation) return;
-    const move =
-      name !== bot.value ||
-      result.messages.at(-1)?.time !== state.value?.messages.at(-1)?.time;
-    if (name !== bot.value) {
-      drafts.set(bot.value, draft.value);
-      draft.value = drafts.get(name) ?? "";
+    const switching = name !== bot.value;
+    const previous = switching ? undefined : pending.value[0]?.id;
+    if (switching) {
+      drafts.set(bot.value, { text: draft.value, reply: replyId.value });
+      const saved = drafts.get(name);
+      draft.value = saved?.text ?? "";
+      replyId.value = saved?.reply;
       error.value = "";
       bot.value = name;
-      copied.value = -1;
       photo.value = "";
       fresh.value = false;
       mode.value = "default";
@@ -183,8 +204,18 @@ async function load(name = bot.value, listTabs = false) {
       fresh.value = false;
     }
     state.value = result;
-    await nextTick();
-    if (log.value && move) log.value.scrollTop = log.value.scrollHeight;
+    if (!draft.value && !photo.value) {
+      if (!replying.value) replyId.value = undefined;
+      const latest = pending.value[0];
+      if (
+        latest &&
+        latest.id !== previous &&
+        canReply(latest) &&
+        (latest.kind === "choice" ||
+          (latest.kind === "chat" && mode.value === "default"))
+      )
+        replyId.value = latest.id;
+    }
   } catch {
     error.value = "接続を確認してください";
   }
@@ -196,7 +227,7 @@ function changeHost() {
   page.value = "chat";
   drafts.clear();
   draft.value = photo.value = apiKey.value = error.value = query.value = "";
-  custom.value = {};
+  replyId.value = undefined;
   mode.value = "default";
   fresh.value = false;
   switchMode();
@@ -210,7 +241,8 @@ function storeKey() {
 function open(b: string) {
   menu.value = false;
   page.value = "chat";
-  load(b);
+  if (b === bot.value) log.value?.bottom();
+  void load(b);
 }
 async function act(a: Action, clear = false) {
   if (busy.value || offline.value) return;
@@ -221,6 +253,7 @@ async function act(a: Action, clear = false) {
     if (!error.value) {
       if (clear) {
         draft.value = "";
+        replyId.value = undefined;
         photo.value = "";
         fresh.value = false;
       }
@@ -235,7 +268,18 @@ async function act(a: Action, clear = false) {
   }
 }
 function send() {
-  if (!draft.value.trim() || state.value?.paused) return;
+  if (!canSend.value) return;
+  if (replying.value) {
+    if (photo.value) {
+      error.value = "画像は回答から外し、別のメッセージで送ってください。";
+      return;
+    }
+    void act(
+      { kind: "answer", id: replying.value.id, n: -1, text: draft.value },
+      true,
+    );
+    return;
+  }
   if (photo.value && mode.value === "deck") {
     error.value = "画像は Gemini でのみ送信できます";
     return;
@@ -251,11 +295,6 @@ function send() {
     },
     true,
   );
-}
-async function copy(text: string, i: number) {
-  if (mobile) await Share.share({ text });
-  else await navigator.clipboard.writeText(text);
-  copied.value = i;
 }
 async function enablePush() {
   try {
@@ -303,7 +342,7 @@ onMounted(async () => {
     await unlock();
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) locked.value = true;
-      else void unlock();
+      else void unlock().then(() => load());
     });
   }
   let timer: ReturnType<typeof setTimeout>;
@@ -390,14 +429,6 @@ onMounted(async () => {
       </button>
       <button
         @click="
-          page = 'questions';
-          menu = false;
-        "
-      >
-        <MessageCircleQuestion :size="17" />質問　{{ state.pending.length }}
-      </button>
-      <button
-        @click="
           page = 'settings';
           menu = false;
         "
@@ -430,7 +461,9 @@ onMounted(async () => {
                 ? "推論停止中"
                 : state.running
                   ? "作業中"
-                  : ""
+                  : state.thinking
+                    ? "返信中…"
+                    : ""
           }}
         </div>
         <button
@@ -784,87 +817,39 @@ onMounted(async () => {
         </table>
         <p v-if="!state.calls">今月の利用はありません</p>
       </section>
-      <section v-else-if="page === 'questions'" class="panel">
-        <h2>質問</h2>
-        <div class="row">
-          <button v-for="b in state.pending" :key="b" @click="load(b)">
-            {{ b }}
-          </button>
-        </div>
-        <div v-if="!state.cards.length">この担当への質問はありません</div>
-        <div v-for="c in state.cards" :key="c.id" class="card">
-          <strong>{{ c.prompt }}</strong>
-          <p v-if="c.answer">回答済み　{{ c.answer }}</p>
-          <template v-else
-            ><div class="row">
-              <button
-                v-for="(o, n) in c.options"
-                :key="n"
-                :disabled="busy || offline"
-                @click="act({ kind: 'answer', id: c.id, n })"
-              >
-                {{ o }}
+      <template v-else>
+        <ChatLog
+          ref="log"
+          :key="bot"
+          :bot="bot"
+          :state="state"
+          :busy="busy"
+          :offline="offline"
+          :replying="replyId"
+          @choose="(id, n) => act({ kind: 'answer', id, n })"
+          @reply="reply"
+          @suggest="
+            (s) => {
+              draft = s + '\n' + draft;
+              editor?.focus();
+            }
+          "
+        />
+        <form v-if="!offline" class="composer" @submit.prevent="send">
+          <div class="row composeTools">
+            <div class="replying" v-if="replyId">
+              <Reply :size="16" />
+              <span>{{
+                replying
+                  ? (replying.kind === "choice" ? "mdeck に回答　" : "返信　") +
+                    replying.prompt
+                  : "この質問の受付は終了しました"
+              }}</span>
+              <button type="button" aria-label="返信をやめる" @click="reply()">
+                <X :size="16" />
               </button>
             </div>
-            <label
-              ><input v-model="custom[c.id]" placeholder="自由記述" /><button
-                :disabled="!custom[c.id] || busy || offline"
-                @click="
-                  act({ kind: 'answer', id: c.id, n: -1, text: custom[c.id] })
-                "
-              >
-                回答
-              </button></label
-            ></template
-          >
-        </div>
-      </section>
-      <template v-else>
-        <button
-          class="notice"
-          v-if="pending.length"
-          @click="page = 'questions'"
-        >
-          未回答 {{ pending.length }} 件　{{ pending[0].prompt.slice(0, 55) }}
-        </button>
-        <section ref="log">
-          <article v-if="!state.messages.length">
-            <img :src="'./icon.png'" width="68" />
-            <h1>{{ bot }}</h1>
-            <p>どんな作業を依頼しますか？</p>
-            <button
-              v-for="s in [
-                '依頼文をまとめる',
-                '作業の優先順位を決める',
-                '確認事項を洗い出す',
-              ]"
-              :key="s"
-              :disabled="busy"
-              @click="draft = s + '\n' + draft"
-            >
-              {{ s }}
-            </button>
-          </article>
-          <div
-            class="message"
-            v-for="(m, i) in state.messages"
-            :key="i"
-            :class="m.role"
-          >
-            <small
-              >{{ m.role === "user" ? "自分" : bot }}　{{
-                new Date(m.time).toLocaleString("ja-JP")
-              }}</small
-            >
-            <div class="body" v-html="render(m.text)"></div>
-            <button title="コピー・共有" @click="copy(m.text, i)">
-              <component :is="copied === i ? Check : Copy" :size="15" />
-            </button>
-          </div>
-        </section>
-        <form v-if="!offline" @submit.prevent="send">
-          <div class="row">
-            <select v-model="mode">
+            <select v-else v-model="mode" aria-label="送信先">
               <option value="default">
                 {{ state.model.replace("gemini-", "") }}
               </option>
@@ -875,9 +860,17 @@ onMounted(async () => {
                 mdeck へ直接依頼
               </option>
             </select>
-            <label v-if="mode === 'deck'"
+            <label v-if="!replyId && mode === 'deck'"
               ><input type="checkbox" v-model="fresh" />別件として初期化</label
             >
+            <button
+              v-if="pending.length"
+              type="button"
+              class="pending"
+              @click="jumpToQuestion"
+            >
+              <MessageCircleQuestion :size="16" />未回答 {{ pending.length }}
+            </button>
           </div>
           <div class="row" v-if="photo">
             <img
@@ -888,16 +881,19 @@ onMounted(async () => {
           </div>
           <div class="editor">
             <textarea
+              ref="editor"
               v-model="draft"
               :disabled="busy"
               maxlength="4000"
-              placeholder="メッセージを入力"
+              :placeholder="replying ? '回答を入力' : 'メッセージを入力'"
+              :aria-label="replying ? '回答を入力' : 'メッセージを入力'"
               @keydown.meta.enter.prevent="send"
               @keydown.ctrl.enter.prevent="send"
             ></textarea>
             <div>
               <button
                 class="attach"
+                :disabled="!!replyId"
                 type="button"
                 title="画像またはテキストを添付"
                 @click="file?.click()"
@@ -911,19 +907,16 @@ onMounted(async () => {
               /><small>{{
                 busy
                   ? "処理中…"
-                  : mode === "deck"
-                    ? "担当タブへ直接送信"
-                    : "⌘ / Ctrl + Enter で送信"
+                  : replying
+                    ? "⌘ / Ctrl + Enter で回答"
+                    : mode === "deck"
+                      ? "担当タブへ直接送信"
+                      : "⌘ / Ctrl + Enter で送信"
               }}</small
               ><button
                 type="submit"
-                aria-label="送信"
-                :disabled="
-                  busy ||
-                  !draft.trim() ||
-                  state.paused ||
-                  (mode !== 'deck' && !state.key)
-                "
+                :aria-label="replying ? '回答を送信' : '送信'"
+                :disabled="!canSend"
               >
                 <ArrowUp :size="21" />
               </button>
@@ -1138,9 +1131,6 @@ form {
     width: fit-content;
     margin-left: auto;
   }
-  button {
-    margin-left: auto;
-  }
 }
 form {
   padding-bottom: $section;
@@ -1294,7 +1284,6 @@ header b {
 }
 .panel,
 .row,
-.card,
 .gate {
   button {
     background: #f1effe;
@@ -1305,7 +1294,7 @@ header b {
   }
 }
 .gate .primary,
-.notice {
+.choices .primary {
   background: $accent;
   color: white;
   &:hover:enabled {
@@ -1329,14 +1318,73 @@ header b {
     margin: $panel 0 0;
   }
 }
-.card {
-  width: 100%;
-  padding: $panel;
-  background: #f8f8fc;
-  border-radius: 14px;
-  white-space: pre-wrap;
+.thread {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 800px);
+  min-height: 100%;
+  margin: 0 auto;
+  gap: $panel;
   overflow-wrap: anywhere;
 }
+.byline,
+.replying {
+  display: flex;
+  align-items: center;
+  gap: $gap;
+}
+.byline {
+  font-size: 13px;
+  button {
+    color: $muted;
+    justify-content: center;
+    min-width: 40px;
+    padding: 0;
+  }
+}
+.user .byline {
+  justify-content: flex-end;
+}
+.promptText,
+.archive p {
+  white-space: pre-wrap;
+  line-height: 1.75;
+}
+.archive summary {
+  cursor: pointer;
+  color: $muted;
+}
+.question {
+  background: #f8f8fc;
+  padding: $panel $edge;
+  border-radius: 14px;
+}
+.choices {
+  margin: $panel 0 0;
+  button {
+    min-height: 44px;
+    overflow-wrap: anywhere;
+  }
+}
+.replying {
+  min-width: 0;
+  flex: 1;
+  color: $accent;
+  svg,
+  button {
+    flex: none;
+  }
+  span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+.composeTools .pending {
+  margin-left: auto;
+}
+
 i {
   margin-left: auto;
   color: $accent;
