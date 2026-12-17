@@ -1,11 +1,17 @@
 import { afterEach, it, expect, vi } from "vitest";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import {
+  statSync,
+  readFileSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Store } from "./store";
 import { Deck } from "./deck";
 import { Runtime } from "./runtime";
-import { charge, flash, pro, declarations } from "./agent";
+import { saveKey, charge, flash, pro, declarations } from "./agent";
 const roots: string[] = [];
 function setup() {
   const root = mkdtempSync(join(tmpdir(), "morn-test-"));
@@ -173,4 +179,15 @@ it("共通キャッシュに全ツールの用途と制限を含める", () => {
   expect(new Set(declarations.map((d) => d.description)).size).toBe(
     declarations.length,
   );
+});
+
+it("キーを所有者限定で保存し、不正な入力では変更しない", () => {
+  const { root } = setup();
+  const path = join(root, "gemini-api-key");
+  const sample = "x".repeat(39);
+  saveKey(" " + sample + " ", root);
+  expect(() => saveKey("invalid", root)).toThrow();
+  expect(readFileSync(path, "utf8")).toBe(sample);
+  if (process.platform !== "win32")
+    expect(statSync(path).mode & 0o777).toBe(0o600);
 });

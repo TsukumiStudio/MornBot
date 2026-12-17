@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { Store } from "./store";
 import { Runtime } from "./runtime";
 import { listen, webhook, url, type Rpc } from "./network";
-import { key } from "./agent";
+import { key, saveKey } from "./agent";
 import { safe } from "./deck";
 let tray: Tray | undefined,
   quitting = false;
@@ -126,17 +126,31 @@ else
         if (method !== "act" || !a || typeof a.kind !== "string") throw Error();
         if (
           client &&
-          !["chat", "dispatch", "answer", "stop", "pause", "push"].includes(
-            a.kind,
-          )
+          !["chat", "dispatch", "answer", "stop", "push"].includes(a.kind)
         )
           throw Error();
         if (client && a.kind === "push") {
           register(a.text);
           return "";
         }
-        if (a.kind === "window") {
-          createWindow();
+        if (a.kind === "saveKey") {
+          if (rt.active.size) return "推論が終わってから保存してください";
+          if (
+            key() &&
+            !(await confirm(
+              "Gemini API キーを変更しますか？",
+              "この Mac の保存済みキーを上書きし、有料 API を無効にします。",
+            ))
+          )
+            return "変更を取り消しました";
+          if (rt.active.size) return "推論が終わってから保存してください";
+          try {
+            saveKey(a.text ?? "");
+          } catch {
+            return "保存できません。キーの形式と書き込み権限を確認してください";
+          }
+          rt.enabled = false;
+          s.set("paid", "0");
           return "";
         }
         if (a.kind === "update") {
@@ -167,7 +181,11 @@ else
           return "";
         }
         if (a.kind === "remote") {
-          await toggle();
+          try {
+            await toggle();
+          } catch {
+            return "接続を受け付けられません。Tailscale が起動し、接続済みか確認してください";
+          }
           return "";
         }
         if (a.kind === "login") {
@@ -241,13 +259,6 @@ else
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: "MornBot を開く", click: show },
-        {
-          label: "推論を一時停止",
-          click: () => {
-            s.set("paused", "1");
-            s.notify("MornBot");
-          },
-        },
         { label: "終了", click: () => app.quit() },
       ]),
     );

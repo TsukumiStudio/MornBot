@@ -56,8 +56,7 @@ const page = ref("chat"),
   menu = ref(false),
   mode = ref("default"),
   fresh = ref(false),
-  cron = ref("0 8,20 * * *"),
-  task = ref(""),
+  apiKey = ref(""),
   custom = ref<Record<number, string>>({}),
   photo = ref(""),
   file = ref<HTMLInputElement>();
@@ -89,7 +88,6 @@ async function load(name = bot.value, owners = false) {
       photo.value = "";
       fresh.value = false;
       mode.value = "default";
-      task.value = "";
     }
     state.value = result;
     await nextTick();
@@ -98,8 +96,23 @@ async function load(name = bot.value, owners = false) {
     error.value = "接続を確認してください";
   }
 }
-function reload() {
-  location.reload();
+function changeHost() {
+  generation++;
+  state.value = undefined;
+  bot.value = "MornBot";
+  page.value = "chat";
+  drafts.clear();
+  draft.value = photo.value = apiKey.value = error.value = query.value = "";
+  custom.value = {};
+  mode.value = "default";
+  fresh.value = false;
+  switchMode();
+}
+function storeKey() {
+  if (!apiKey.value.trim() || busy.value) return;
+  const text = apiKey.value.trim();
+  apiKey.value = "";
+  void act({ kind: "saveKey", text });
 }
 function open(b: string) {
   menu.value = false;
@@ -118,7 +131,7 @@ async function act(a: Action, clear = false) {
         photo.value = "";
         fresh.value = false;
       }
-      if (a.kind === "upsert_routine") task.value = "";
+
       if (mobile) void Haptics.selectionChanged();
     }
     await load();
@@ -213,7 +226,11 @@ onMounted(async () => {
   </div>
   <div class="gate" v-else-if="!connected">
     <img :src="'./icon.png'" width="76" />
-    <h1>MornBot</h1>
+    <h1>別の Mac に接続</h1>
+    <p>
+      両方の端末で Tailscale を起動し、相手の Mac
+      の設定で接続を許可してください。
+    </p>
     <label
       ><input
         placeholder="Mac の Tailscale IPv4"
@@ -232,7 +249,7 @@ onMounted(async () => {
     >
       保存した履歴を読む
     </button>
-    <button v-if="!clientOnly" @click="switchMode">ホストに戻る</button>
+    <button v-if="!clientOnly" @click="changeHost">この Mac に戻る</button>
   </div>
   <div
     v-else-if="state"
@@ -285,7 +302,7 @@ onMounted(async () => {
           menu = false;
         "
       >
-        <Settings :size="17" />設定・定時処理
+        <Settings :size="17" />設定
       </button>
       <footer
         @click="
@@ -334,84 +351,75 @@ onMounted(async () => {
       <div v-if="error" role="alert">{{ error }}</div>
       <section v-if="page === 'settings'" class="panel">
         <h2>設定</h2>
-        <div class="row">
-          <button @click="act({ kind: 'pause' })">
-            {{ state.paused ? "推論を再開" : "全 bot の推論を停止" }}
-          </button>
+        <div v-if="client" class="row">
           <button v-if="Capacitor.getPlatform() === 'ios'" @click="enablePush">
-            通知を登録</button
-          ><button v-if="client" @click="reload()">切断</button>
+            通知を登録
+          </button>
+          <button :disabled="busy" @click="changeHost">切断</button>
         </div>
-        <template v-if="!client">
+        <template v-else>
+          <h3>Gemini API</h3>
           <p>
-            {{
-              state.key
-                ? "Gemini API キーを検出"
-                : "Gemini API キーが未設定です"
-            }}
-            · {{ state.enabled ? "有効" : "無効" }} · {{ state.model }}
+            {{ state.key ? "キー保存済み" : "キー未設定" }} ·
+            {{ state.enabled ? "有効" : "無効" }} · {{ state.model }}
           </p>
+          <form class="row key" @submit.prevent="storeKey">
+            <label
+              ><input
+                v-model="apiKey"
+                type="password"
+                aria-label="Gemini API キー"
+                autocomplete="off"
+                spellcheck="false"
+                :placeholder="
+                  state.key
+                    ? '変更する場合は新しいキーを入力'
+                    : 'Gemini API キーを入力'
+                "
+            /></label>
+            <button :disabled="busy || !apiKey.trim()">キーを保存</button>
+          </form>
+          <small
+            >キーはこの Mac に保存します。保存後に有料 API
+            を有効にしてください。</small
+          >
           <div class="row">
-            <button @click="act({ kind: 'enable' })">有料 API を有効化</button
-            ><button @click="act({ kind: 'disable' })">無効化</button
-            ><button @click="act({ kind: 'reload' })">bot 定義を再読込</button>
+            <button v-if="state.paused" @click="act({ kind: 'resume' })">
+              推論を再開
+            </button>
+            <button
+              :disabled="busy || !state.key"
+              @click="act({ kind: state.enabled ? 'disable' : 'enable' })"
+            >
+              {{ state.enabled ? "有料 API を無効化" : "有料 API を有効化" }}
+            </button>
           </div>
-          <h3>ホスト</h3>
+          <h3>アプリ</h3>
           <div class="row">
-            <button @click="act({ kind: 'window' })">新しいウィンドウ</button
-            ><button @click="act({ kind: 'update' })">更新を確認</button>
+            <button @click="act({ kind: 'login' })">
+              ログイン時の自動起動を{{ state.login ? "解除" : "有効化" }}
+            </button>
+            <button @click="act({ kind: 'reload' })">bot 定義を再読込</button>
+            <button :disabled="busy" @click="act({ kind: 'update' })">
+              更新を確認
+            </button>
           </div>
+          <h3>端末間の接続</h3>
+          <p>
+            別の Mac や iPhone からこの Mac の bot を操作できます。両方の端末で
+            Tailscale を起動してください。
+          </p>
           <p v-if="state.address">接続先　{{ state.address }}</p>
           <div class="row">
-            <button @click="act({ kind: 'remote' })">
+            <button :disabled="busy" @click="act({ kind: 'remote' })">
               {{
-                state.remote ? "端末の接続を終了" : "Tailscale で接続受付"
-              }}</button><button @click="switchMode">別の Mac に接続</button
-            ><button @click="act({ kind: 'login' })">
-              自動起動を{{ state.login ? "解除" : "有効化" }}
+                state.remote
+                  ? "他の端末との接続を終了"
+                  : "他の端末からの接続を許可"
+              }}
             </button>
-          </div>
-          <h3>担当タブ</h3>
-          <div class="row">
-            <button v-if="state.connected" @click="act({ kind: 'hook' })">
-              完了・質問通知を登録</button
-            ><button v-else @click="act({ kind: 'mdeck_open_tab' })">
-              定義から作成（自動承認あり）</button
-            ><button v-if="state.running" @click="act({ kind: 'release' })">
-              作業を止めずに追跡解除
-            </button>
-          </div>
-          <h3>定時処理（日本時間）</h3>
-          <label><input v-model="cron" placeholder="cron" /></label
-          ><label
-            ><input v-model="task" placeholder="報告内容" maxlength="1000"
-          /></label>
-          <button
-            :disabled="!task.trim() || busy"
-            @click="act({ kind: 'upsert_routine', text: task, cron })"
-          >
-            追加
-          </button>
-          <div class="row" v-for="r in state.routines" :key="r.id">
-            {{ r.cron }}　{{ r.prompt }}
-            <button
-              @click="
-                act(
-                  r.paused
-                    ? {
-                        kind: 'upsert_routine',
-                        id: r.id,
-                        cron: r.cron,
-                        text: r.prompt,
-                      }
-                    : { kind: 'pause_routine', id: r.id },
-                )
-              "
-            >
-              {{ r.paused ? "再開" : "休止" }}
-            </button>
-            <button @click="act({ kind: 'delete_routine', id: r.id })">
-              削除
+            <button :disabled="busy" @click="changeHost">
+              別の Mac に接続
             </button>
           </div>
         </template>
@@ -836,7 +844,20 @@ form {
     display: none;
   }
 }
+.key {
+  width: 100%;
+  label {
+    flex: 1;
+    min-width: 200px;
+  }
+}
+.key label:focus-within,
+.gate label:focus-within {
+  outline: 2px solid $accent;
+}
 .gate {
+  padding: $edge;
+  text-align: center;
   height: 100dvh;
   display: flex;
   flex-direction: column;

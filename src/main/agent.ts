@@ -6,20 +6,36 @@ import {
   type GenerateContentConfig,
   type FunctionDeclaration,
 } from "@google/genai";
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  readFileSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Store } from "./store";
 import { allowed, mask } from "./policy";
 export const flash = "gemini-3.5-flash-lite",
   pro = "gemini-4-hydrogen";
+const secrets = join(homedir(), ".mornAI");
+export function saveKey(input: string, dir = secrets) {
+  const value = input.trim();
+  if (!/^[A-Za-z0-9_-]{20,256}$/.test(value)) throw Error();
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const temp = join(dir, randomUUID());
+  try {
+    writeFileSync(temp, value, { flag: "wx", mode: 0o600 });
+    renameSync(temp, join(dir, "gemini-api-key"));
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
 export function key() {
   try {
-    return readFileSync(
-      join(homedir(), ".mornAI", "gemini-api-key"),
-      "utf8",
-    ).trim();
+    return readFileSync(join(secrets, "gemini-api-key"), "utf8").trim();
   } catch {
     return "";
   }

@@ -448,8 +448,8 @@ export class Runtime {
     const text = mask(String(a.text ?? ""))
       .trim()
       .slice(0, 4000);
-    if (a.kind === "pause") {
-      this.s.set("paused", this.paused ? "0" : "1");
+    if (a.kind === "resume" && this.paused) {
+      this.s.set("paused", "0");
       this.s.notify(b);
       return;
     }
