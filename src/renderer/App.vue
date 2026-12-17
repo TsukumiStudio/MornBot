@@ -15,6 +15,7 @@ import {
   ChevronLeft,
   MessageCircleQuestion,
   Paperclip,
+  FilePenLine,
 } from "@lucide/vue";
 import { PushNotifications } from "@capacitor/push-notifications";
 import { Capacitor } from "@capacitor/core";
@@ -60,6 +61,28 @@ const page = ref("chat"),
   custom = ref<Record<number, string>>({}),
   photo = ref(""),
   file = ref<HTMLInputElement>();
+const promptDialog = ref<HTMLDialogElement>();
+const promptText = ref("");
+const promptVersion = ref("");
+const promptError = ref("");
+function editPrompt() {
+  const current = state.value?.agentPrompt;
+  if (!current) return;
+  promptText.value = current.text;
+  promptVersion.value = current.version;
+  promptError.value = "";
+  if (!promptDialog.value?.open) promptDialog.value?.showModal();
+}
+async function savePrompt() {
+  if (busy.value || offline.value) return;
+  await act({
+    kind: "savePrompt",
+    text: promptText.value,
+    version: promptVersion.value,
+  });
+  promptError.value = error.value;
+  if (!promptError.value) promptDialog.value?.close();
+}
 const pending = computed(
   () => state.value?.cards.filter((c) => !c.answer) ?? [],
 );
@@ -344,10 +367,86 @@ onMounted(async () => {
         >
           <Square :size="15" />停止
         </button>
+        <button
+          v-if="state.agentPrompt && !offline"
+          class="promptButton"
+          :disabled="busy"
+          title="このエージェントのプロンプト"
+          aria-label="プロンプト"
+          @click="editPrompt"
+        >
+          <FilePenLine :size="17" /><span>プロンプト</span>
+        </button>
         <button v-if="!offline" title="更新" :disabled="busy" @click="load()">
           <RefreshCw :size="16" />
         </button>
       </header>
+      <dialog
+        class="promptDialog"
+        ref="promptDialog"
+        v-if="state.agentPrompt"
+        aria-labelledby="promptTitle"
+        @drop.stop
+        @cancel="busy && $event.preventDefault()"
+      >
+        <h2 id="promptTitle">{{ bot }} のプロンプト</h2>
+        <p>この担当の役割や話し方を指定します。次の会話から反映されます。</p>
+        <div class="promptMeta">
+          <small>{{
+            state.agentPrompt.source === "agent"
+              ? "エージェントが編集"
+              : state.agentPrompt.source === "user"
+                ? "ユーザーが編集"
+                : "初期設定"
+          }}</small>
+          <small>{{ promptText.length }} / 2000</small>
+        </div>
+        <textarea
+          aria-label="個別プロンプト"
+          v-model="promptText"
+          :disabled="busy"
+          maxlength="2000"
+          autofocus
+          placeholder="例　ゲーム開発の相談役。普段は気軽に話して、実装の相談では結論から答えてください。"
+        ></textarea>
+        <small
+          >「今後はこう話して。自分のプロンプトに保存して」と頼むと、本人も編集できます。</small
+        >
+        <div role="alert" v-if="promptVersion !== state.agentPrompt.version">
+          別の変更が保存されました。<button @click="editPrompt">
+            編集中の内容を破棄して最新版を読む
+          </button>
+        </div>
+        <div role="alert" v-else-if="promptError">{{ promptError }}</div>
+        <div class="row">
+          <button
+            v-if="state.agentPrompt.previous !== undefined"
+            :disabled="busy"
+            @click="promptText = state.agentPrompt.previous"
+          >
+            前の内容を読み込む
+          </button>
+          <button
+            class="cancel"
+            :disabled="busy"
+            @click="promptDialog?.close()"
+          >
+            キャンセル
+          </button>
+          <button
+            class="primary"
+            :disabled="
+              busy ||
+              promptText === state.agentPrompt.text ||
+              promptVersion !== state.agentPrompt.version ||
+              promptText.length > 2000
+            "
+            @click="savePrompt"
+          >
+            保存
+          </button>
+        </div>
+      </dialog>
       <div v-if="error" role="alert">{{ error }}</div>
       <section v-if="page === 'settings'" class="panel">
         <h2>設定</h2>
@@ -845,6 +944,73 @@ form {
 @media (max-width: 860px) {
   header small {
     display: none;
+  }
+}
+.promptDialog {
+  width: min(560px, 94vw);
+  padding: $edge;
+  color: $ink;
+  border: none;
+  border-radius: $panel;
+  overflow-wrap: anywhere;
+  &::backdrop {
+    background: rgba($ink, 0.35);
+  }
+  h2 {
+    margin: 0;
+  }
+  .promptMeta {
+    display: flex;
+    justify-content: space-between;
+  }
+  textarea {
+    margin: $gap 0;
+    width: 100%;
+    display: block;
+    height: clamp(130px, 32vh, 300px);
+    padding: $panel;
+    line-height: 1.7;
+    border: 1px solid $line;
+    border-radius: $gap;
+    resize: vertical;
+  }
+  textarea:focus-visible {
+    outline: 2px solid $accent;
+  }
+  .row {
+    margin: $panel 0 0;
+  }
+  .cancel {
+    margin-left: auto;
+  }
+  .primary {
+    background: $accent;
+    color: white;
+    &:hover:enabled {
+      background: #4032a9;
+    }
+  }
+  [role="alert"] {
+    margin-top: $gap;
+  }
+}
+header b {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 860px) {
+  .promptButton span {
+    display: none;
+  }
+}
+@media (max-width: 540px) {
+  header .status {
+    font-size: 0;
+    gap: 0;
+  }
+  .promptDialog {
+    padding: $panel;
   }
 }
 .key {

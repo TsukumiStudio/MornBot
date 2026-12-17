@@ -104,7 +104,11 @@ const remoteApi: Api = {
     try {
       localStorage.setItem(
         name,
-        JSON.stringify({ ...result, messages: result.messages.slice(-30) }),
+        JSON.stringify({
+          ...result,
+          agentPrompt: undefined,
+          messages: result.messages.slice(-30),
+        }),
       );
     } catch {}
     return result;
