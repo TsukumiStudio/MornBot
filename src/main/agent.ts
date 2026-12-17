@@ -102,6 +102,7 @@ export class Agent {
     public execute: Execute,
     public enabled: () => boolean,
     public rules: () => string,
+    public credential = key,
   ) {}
   reserve(b: string, m: string, amount = m === pro ? 21000 : 6000) {
     const t = this.s.totals(b);
@@ -133,7 +134,7 @@ export class Agent {
   }
   client() {
     return new GoogleGenAI({
-      apiKey: key(),
+      apiKey: this.credential(),
       httpOptions: { timeout: 45000, retryOptions: { attempts: 1 } },
     });
   }
@@ -195,7 +196,7 @@ export class Agent {
     depth = 0,
     image?: string,
   ) {
-    if (!key() || ![flash, pro].includes(model) || !this.enabled())
+    if (!this.credential() || ![flash, pro].includes(model) || !this.enabled())
       throw Error();
     const ai = this.client();
     const summary = this.s
@@ -298,7 +299,9 @@ export class Agent {
         this.s.add(
           b,
           "【完了】" +
-            res.text.replace(/^【完了】/, "").replaceAll(key(), "[非表示]"),
+            res.text
+              .replace(/^【完了】/, "")
+              .replaceAll(this.credential(), "[非表示]"),
         );
         return;
       }

@@ -95,3 +95,52 @@ it("保留連絡と即時連絡を分け、連鎖上限を設ける", async () =
     rt.tool("MornBot", { name: "send_to_agent", args }, 5),
   ).rejects.toThrow();
 });
+it("共有キャッシュを再利用し、チャットから依頼承認カードまでつなぐ", async () => {
+  const { rt, call, db } = setup();
+  rt.ai.credential = () => "test-only";
+  const create = vi
+    .fn()
+    .mockResolvedValue({
+      name: "cachedContents/test",
+      usageMetadata: { totalTokenCount: 2000 },
+    });
+  const generateContent = vi
+    .fn()
+    .mockResolvedValue({
+      candidates: [{ content: { role: "model" } }],
+      functionCalls: [{ name: "mdeck_send", args: { text: "状況を調査" } }],
+      usageMetadata: {
+        totalTokenCount: 3200,
+        promptTokenCount: 3000,
+        cachedContentTokenCount: 2000,
+      },
+    });
+  rt.ai.client = () =>
+    ({
+      models: {
+        generateContent,
+        countTokens: async () => ({ totalTokens: 3500 }),
+      },
+      caches: { create },
+    }) as any;
+  await rt.act("B", { kind: "chat", text: "調査を依頼" });
+  await rt.act("MornBot", { kind: "chat", text: "調査を依頼" });
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(generateContent).toHaveBeenCalledTimes(2);
+  expect(call).not.toHaveBeenCalled();
+  const card = db.one("SELECT id FROM cards WHERE bot='B'");
+  const tab = { owner: "B", id: "x", state: "idle", agent: "codex" };
+  call.mockImplementation(async (cmd) =>
+    cmd === "list_tabs"
+      ? { tabs: [tab] }
+      : cmd === "send"
+        ? { expect_seq: 1 }
+        : { tab, state: "done", seq: 1, answer: "調査済み" },
+  );
+  await rt.act("B", { kind: "answer", id: card.id, n: 0 });
+  expect(db.history("B").at(-1)?.text).toBe("【完了】調査済み");
+  await expect(
+    rt.act("B", { kind: "answer", id: card.id, n: 0 }),
+  ).rejects.toThrow();
+  expect(call.mock.calls.filter(([c]) => c === "send")).toHaveLength(1);
+});

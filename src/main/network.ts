@@ -5,7 +5,7 @@ import { WebSocketServer } from "ws";
 import { Runtime } from "./runtime";
 import { relevant } from "./deck";
 export const url = "http://127.0.0.1:47361/events";
-export function webhook(rt: Runtime) {
+export function webhook(rt: Runtime, port = 47361) {
   const server = createServer(
     { requestTimeout: 3000, headersTimeout: 3000 },
     (req, res) => {
@@ -38,7 +38,7 @@ export function webhook(rt: Runtime) {
   server.on("error", () =>
     rt.s.add("MornBot", "【停止】通知ポートが使用中です。定期照会を続けます。"),
   );
-  return server.listen(47361, "127.0.0.1");
+  return server.listen(port, "127.0.0.1");
 }
 export function address() {
   for (const path of [
@@ -68,12 +68,13 @@ export type Rpc = (
 export async function listen(
   rpc: Rpc,
   approve: (code: string) => Promise<boolean>,
+  host = address(),
+  port = 47362,
 ) {
-  const host = address();
   if (!host) throw Error();
   const server = new WebSocketServer({
     host,
-    port: 47362,
+    port,
     maxPayload: 1550000,
     verifyClient: ({ origin }: { origin: string }) =>
       !origin ||
@@ -119,6 +120,7 @@ export async function listen(
   });
   return {
     host,
+    port: (server.address() as { port: number }).port,
     changed() {
       for (const ws of approved) ws.send(JSON.stringify({ changed: true }));
     },
