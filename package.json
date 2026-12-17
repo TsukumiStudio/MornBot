@@ -19,7 +19,8 @@
     "lint": "eslint src",
     "check": "npm run lint && npm test && npm run build",
     "format": "prettier --write src",
-    "verify:mac": "node scripts/release-mac.mjs --verify"
+    "verify:mac": "node scripts/release-mac.mjs --verify",
+    "pack:dmg": "node scripts/release-mac.mjs --dmg"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.7.1",

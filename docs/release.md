@@ -18,6 +18,12 @@
 - 署名済みアプリを ditto の keepParent 付きで ZIP にまとめて Apple 公証に提出する。Accepted の後、元のアプリにチケットを staple して validate する。配布用 ZIP はチケット添付後に作り直す。
 - 配布用 ZIP を展開し、codesign、Gatekeeper の実行可否、起動、SQLite 作成を確認する。
 
+### DMG で渡す場合
+
+`npm run pack` の出力がある状態で `npm run pack:dmg` を実行する。アプリに加えてディスクイメージにも Developer ID 署名と公証チケットを付ける。DMG を読み取り専用でマウントし、中のアプリも再検証する。
+
+ZIP で配送する場合は DMG を1つだけ格納する。展開後の DMG に対して `npm run verify:mac -- <DMGのパス>` を実行する。利用者は DMG 内の MornBot を Applications にドラッグし、アプリケーションフォルダから起動する。
+
 ## Windows
 
 - NSIS インストーラーと展開済みアプリは別々に検証する。展開版は作業専用のディレクトリで起動し、ホスト用 DB を作成せず接続画面に入ることを確認する。

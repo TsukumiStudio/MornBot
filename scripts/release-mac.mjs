@@ -6,7 +6,9 @@ import {
   mkdtempSync,
   readFileSync,
   renameSync,
+  symlinkSync,
   rmSync,
+  rmdirSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -127,6 +129,107 @@ function verifyZip(zip, team) {
 function zipApp(app, path) {
   run("/usr/bin/ditto", "-c", "-k", "--keepParent", app, path);
 }
+function notarize(upload, target, auth) {
+  stage = "Apple 公証";
+  const result = JSON.parse(
+    run(
+      "/usr/bin/xcrun",
+      "notarytool",
+      "submit",
+      upload,
+      "--wait",
+      "--timeout",
+      "12m",
+      "--no-s3-acceleration",
+      "--output-format",
+      "json",
+      ...auth,
+    ),
+  );
+  if (result.status !== "Accepted") throw Error();
+  stage = "公証チケットの添付";
+  run("/usr/bin/xcrun", "stapler", "staple", target);
+}
+function verifyDmg(dmg, team) {
+  stage = "ディスクイメージの署名と公証の検証";
+  run("/usr/bin/codesign", "--verify", "--strict", dmg);
+  run("/usr/bin/xcrun", "stapler", "validate", dmg);
+  run(
+    "/usr/sbin/spctl",
+    "--assess",
+    "--type",
+    "open",
+    "--context",
+    "context:primary-signature",
+    dmg,
+  );
+  const mount = mkdtempSync(join(tmpdir(), "mornbot-mount-"));
+  let mounted = false;
+  try {
+    run(
+      "/usr/bin/hdiutil",
+      "attach",
+      "-readonly",
+      "-nobrowse",
+      "-noautoopen",
+      "-mountpoint",
+      mount,
+      dmg,
+    );
+    mounted = true;
+    verify(join(mount, appName), team);
+  } finally {
+    if (mounted) run("/usr/bin/hdiutil", "detach", mount);
+    rmdirSync(mount);
+  }
+}
+function releaseDmg() {
+  stage = "署名済みアプリと証明書の確認";
+  const { identity, team, auth } = credentials();
+  const out = resolve("dist", "release", label);
+  const app = join(out, appName);
+  verify(app, team);
+  const dest = join(out, label + ".dmg");
+  stage = "DMG 出力先の確認";
+  if (existsSync(dest)) throw Error();
+  const work = mkdtempSync(join(out, ".dmg-"));
+  try {
+    const payload = join(work, "payload");
+    const dmg = join(work, basename(dest));
+    run("/usr/bin/ditto", app, join(payload, appName));
+    symlinkSync("/Applications", join(payload, "Applications"));
+    stage = "DMG の作成と署名";
+    run(
+      "/usr/bin/hdiutil",
+      "create",
+      "-volname",
+      pkg.productName + " " + pkg.version,
+      "-srcfolder",
+      payload,
+      "-format",
+      "UDZO",
+      "-fs",
+      "HFS+",
+      dmg,
+    );
+    run(
+      "/usr/bin/codesign",
+      "--force",
+      "--timestamp",
+      "--sign",
+      identity,
+      "--identifier",
+      pkg.build.appId + ".dmg",
+      dmg,
+    );
+    notarize(dmg, dmg, auth);
+    verifyDmg(dmg, team);
+    renameSync(dmg, dest);
+    console.log("DMG と収録アプリを検証済み", dest);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
 async function release() {
   stage = "Developer ID 証明書と公証用の鍵の確認";
   const { identity, team, auth } = credentials();
@@ -168,24 +271,7 @@ async function release() {
     console.log(stage);
     const upload = join(work, "upload.zip");
     zipApp(app, upload);
-    const result = JSON.parse(
-      run(
-        "/usr/bin/xcrun",
-        "notarytool",
-        "submit",
-        upload,
-        "--wait",
-        "--timeout",
-        "12m",
-        "--no-s3-acceleration",
-        "--output-format",
-        "json",
-        ...auth,
-      ),
-    );
-    if (result.status !== "Accepted") throw Error();
-    stage = "公証チケットの添付";
-    run("/usr/bin/xcrun", "stapler", "staple", app);
+    notarize(upload, app, auth);
     verify(app, team);
     stage = "配布ファイルの作成";
     const zip = join(staging, label + "-notarized.zip");
@@ -206,9 +292,11 @@ try {
   if (process.platform !== "darwin") throw Error();
   const args = process.argv.slice(2);
   if (!args.length) await release();
+  else if (args.length === 1 && args[0] === "--dmg") releaseDmg();
   else if (args.length === 2 && args[0] === "--verify") {
     const path = resolve(args[1]);
     if (path.endsWith(".app")) verify(path);
+    else if (path.endsWith(".dmg")) verifyDmg(path);
     else if (path.endsWith(".zip")) verifyZip(path);
     else throw Error();
     console.log("署名・公証・Gatekeeper の検証に合格しました");
