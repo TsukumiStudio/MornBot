@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import {
   readFileSync,
   writeFileSync,
@@ -11,7 +12,7 @@ import { join, isAbsolute } from "node:path";
 import { load } from "js-yaml";
 import cron, { type ScheduledTask } from "node-cron";
 import type { FunctionCall } from "@google/genai";
-import type { Action, Snapshot } from "../api";
+import type { Action, Snapshot, AgentPrompt } from "../api";
 import { Agent, flash, pro, key } from "./agent";
 import { Deck, safe, relevant } from "./deck";
 import { Jobs } from "./jobs";
@@ -82,6 +83,47 @@ export class Runtime {
       this.definitions.set(b.name, b);
     }
   }
+  prompt(b: string): AgentPrompt {
+    const saved = this.s.get("prompt:" + b);
+    if (saved) return JSON.parse(saved);
+    const text = mask(this.definitions.get(b)?.role ?? "");
+    return {
+      text,
+      version: createHash("sha256").update(text).digest("hex"),
+      source: "definition",
+    };
+  }
+  savePrompt(
+    b: string,
+    text: unknown,
+    version: unknown,
+    source: "user" | "agent",
+  ) {
+    if (!this.s.bots().includes(b)) throw Error();
+    const current = this.prompt(b);
+    if (current.version !== version)
+      return "別の編集が保存されました。最新版を確認してください";
+    if (
+      typeof text !== "string" ||
+      text.length > 2000 ||
+      text !== mask(text) ||
+      text.includes("[非表示]")
+    )
+      return "2000文字以内で、URL や秘密情報を含めずに入力してください";
+    if (source === "agent" && !text.trim()) return "空の指示には変更できません";
+    if (text.trim() === current.text) return "";
+    this.s.set(
+      "prompt:" + b,
+      JSON.stringify({
+        version: randomUUID(),
+        source,
+        text: text.trim(),
+        previous: current.text,
+      }),
+    );
+    this.s.notify(b);
+    return "";
+  }
   async load(b: string, owners = false): Promise<Snapshot> {
     const tabs = await this.deck.list().catch(() => null);
     if (owners)
@@ -97,6 +139,7 @@ export class Runtime {
       )
       .map((c) => ({ ...c, options: JSON.parse(c.options) }));
     return {
+      agentPrompt: this.prompt(b),
       bots: this.s.bots(),
       tabs: tabs?.length ?? null,
       key: !!key(),
@@ -158,13 +201,29 @@ export class Runtime {
     if (!stat.isFile() || stat.size > 1000000) throw Error();
     return mask(readFileSync(path, "utf8").slice(-2400));
   }
-  async tool(b: string, call: FunctionCall, depth: number): Promise<unknown> {
+  async tool(
+    b: string,
+    call: FunctionCall,
+    depth: number,
+    editVersion?: string,
+  ): Promise<unknown> {
     const a: any = call.args ?? {},
       name = call.name ?? "",
       target = a.target_bot_id;
     const text = mask(String(a.text ?? "")).slice(0, 4000);
     if (this.paused || !this.enabled) throw Error();
     switch (name) {
+      case "update_self_prompt": {
+        if (
+          !editVersion ||
+          depth ||
+          Object.keys(a).some((k) => k !== "content")
+        )
+          throw Error();
+        const failure = this.savePrompt(b, a.content, editVersion, "agent");
+        if (failure) throw Error(failure);
+        return "自分の個別プロンプトを保存しました。次回から反映します。";
+      }
       case "send_message":
         this.s.add(
           b,
@@ -262,7 +321,13 @@ export class Runtime {
     }
     return "完了";
   }
-  async infer(b: string, text: string, mode?: string, image?: string) {
+  async infer(
+    b: string,
+    text: string,
+    mode?: string,
+    image?: string,
+    direct = false,
+  ) {
     if (this.active.has(b) || !this.enabled || this.paused) throw Error();
     this.active.add(b);
     const mail = this.s.rows(
@@ -271,7 +336,11 @@ export class Runtime {
     );
     const bot = this.definitions.get(b);
     try {
-      const task = [bot?.role, ...mail.map((m) => m.text), text]
+      const prompt = this.prompt(b);
+      const task = [
+        ...mail.map((m) => "他の担当からの資料 " + JSON.stringify(m.text)),
+        text,
+      ]
         .filter(Boolean)
         .join("\n");
       await this.ai.turn(
@@ -281,6 +350,8 @@ export class Runtime {
         modes.includes(mode ?? "") ? mode! : (bot?.mode ?? "standard"),
         Math.max(0, ...mail.map((m) => m.depth)),
         image,
+        prompt.text,
+        direct && !mail.length ? prompt.version : undefined,
       );
       for (const m of mail) this.s.run("DELETE FROM inbox WHERE id=?", m.id);
     } catch (e: any) {
@@ -480,7 +551,7 @@ export class Runtime {
       this.s.add(b, (a.image ? "［画像添付］ " : "") + text, "user");
       if (
         !a.image &&
-        !this.definitions.get(b)?.role &&
+        !this.prompt(b).text &&
         /^(こんにちは|こんばんは|おはよう(?:ございます)?|はじめまして)[！!。〜～]*$/.test(
           text,
         )
@@ -488,7 +559,7 @@ export class Runtime {
         this.s.add(b, text.replace(/[！!。〜～]*$/, "！"));
         return;
       }
-      return this.infer(b, text, a.mode, a.image);
+      return this.infer(b, text, a.mode, a.image, true);
     }
     return this.jobs.exclusive(b, async () => {
       if (a.kind === "dispatch" && safe(a.text ?? "") && a.text!.length <= 4000)

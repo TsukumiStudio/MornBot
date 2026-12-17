@@ -17,7 +17,14 @@ export interface Routine {
   prompt: string;
   paused: number;
 }
+export interface AgentPrompt {
+  text: string;
+  version: string;
+  source: "user" | "agent" | "definition";
+  previous?: string;
+}
 export interface Snapshot {
+  agentPrompt?: AgentPrompt;
   bots: string[];
   tabs: number | null;
   key: boolean;
@@ -46,6 +53,7 @@ export interface Snapshot {
 }
 export interface Action {
   kind: string;
+  version?: string;
   text?: string;
   id?: number;
   n?: number;

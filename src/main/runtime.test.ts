@@ -31,7 +31,7 @@ afterEach(() => {
     rmSync(root, { recursive: true, force: true });
 });
 it("ツール数と価格を固定", () => {
-  expect(declarations).toHaveLength(18);
+  expect(declarations).toHaveLength(19);
   expect(charge(flash, 8000, 400, 6000)).toBe(1780);
   expect(charge(pro, 8000, 400, 0, true)).toBe(7500);
 });
@@ -215,4 +215,68 @@ it("挨拶だけなら作業予告もタブへの転送も行わない", async (
     0,
   );
   expect(db.history("B").at(-1)?.text).toBe("どういたしまして");
+});
+it("担当別の指示は次の会話へ反映し、他の担当と共有キャッシュには混ぜない", async () => {
+  const { rt, root, db } = setup();
+  const p = rt.prompt("B");
+  expect(rt.savePrompt("B", "大阪弁で話す", p.version, "user")).toBe("");
+  expect(rt.savePrompt("B", "競合", p.version, "user")).toContain("最新版");
+  expect(rt.prompt("MornBot").text).toBe("");
+  expect(new Runtime(db, root).prompt("B").text).toBe("大阪弁で話す");
+  rt.ai.credential = () => "test-only";
+  const create = vi
+    .fn()
+    .mockResolvedValue({
+      name: "cachedContents/sample",
+      usageMetadata: { totalTokenCount: 1500 },
+    });
+  const generateContent = vi
+    .fn()
+    .mockResolvedValue({
+      text: "こんにちは！",
+      usageMetadata: { totalTokenCount: 2100, promptTokenCount: 2000 },
+    });
+  rt.ai.client = () =>
+    ({
+      models: {
+        generateContent,
+        countTokens: async () => ({ totalTokens: 2500 }),
+      },
+      caches: { create },
+    }) as any;
+  await rt.act("B", { kind: "chat", text: "こんにちは" });
+  expect(JSON.stringify(create.mock.calls)).not.toContain("大阪弁");
+  expect(JSON.stringify(generateContent.mock.calls)).toContain("大阪弁");
+  expect(db.history("B").at(-1)?.text).toBe("こんにちは！");
+});
+it("自己編集は本人との会話で自分の指示に限り、以前の内容を残す", async () => {
+  const { rt } = setup();
+  rt.definitions.set("B", { name: "B", role: "短く答える" });
+  const p = rt.prompt("B");
+  const change = {
+    name: "update_self_prompt",
+    args: { content: "短く丁寧に答える" },
+  };
+  await expect(rt.tool("B", change, 0)).rejects.toThrow();
+  await expect(rt.tool("B", change, 1, p.version)).rejects.toThrow();
+  await expect(
+    rt.tool(
+      "B",
+      { ...change, args: { ...change.args, target_bot_id: "MornBot" } },
+      0,
+      p.version,
+    ),
+  ).rejects.toThrow();
+  await rt.tool("B", change, 0, p.version);
+  expect(rt.prompt("B")).toMatchObject({
+    source: "agent",
+    previous: p.text,
+    text: change.args.content,
+  });
+  await expect(rt.tool("B", change, 0, p.version)).rejects.toThrow();
+  const version = rt.prompt("B").version;
+  expect(rt.savePrompt("B", "x".repeat(2001), version, "user")).toBeTruthy();
+  expect(rt.savePrompt("B", "token=example", version, "user")).toBeTruthy();
+  expect(rt.savePrompt("B", p.text, version, "user")).toBe("");
+  expect(rt.prompt("B").text).toBe(p.text);
 });

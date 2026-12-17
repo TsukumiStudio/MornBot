@@ -190,9 +190,18 @@ else
         if (method !== "act" || !a || typeof a.kind !== "string") throw Error();
         if (
           client &&
-          !["chat", "dispatch", "answer", "stop", "push"].includes(a.kind)
+          ![
+            "chat",
+            "dispatch",
+            "answer",
+            "stop",
+            "push",
+            "savePrompt",
+          ].includes(a.kind)
         )
           throw Error();
+        if (a.kind === "savePrompt")
+          return rt.savePrompt(b, a.text, a.version, "user");
         if (client && a.kind === "push") {
           register(a.text);
           return "";
