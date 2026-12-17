@@ -88,7 +88,7 @@ const remoteApi: Api = {
   changed(fn) {
     refresh = fn;
   },
-  async load(b) {
+  async load(b, listTabs) {
     const name = "snapshot:" + host.value + ":" + b;
     if (offline.value)
       return (
@@ -100,13 +100,14 @@ const remoteApi: Api = {
           cards: [],
         }
       );
-    const result: Snapshot = await rpc("load", b, null);
+    const result: Snapshot = await rpc("load", b, listTabs === true);
     try {
       localStorage.setItem(
         name,
         JSON.stringify({
           ...result,
           agentPrompt: undefined,
+          availableTabs: undefined,
           messages: result.messages.slice(-30),
         }),
       );
@@ -117,7 +118,7 @@ const remoteApi: Api = {
 };
 export const api: Api = {
   load: (b, owners) =>
-    client.value ? remoteApi.load(b) : window.morn.load(b, owners),
+    client.value ? remoteApi.load(b, owners) : window.morn.load(b, owners),
   act: (b, a) => (client.value ? remoteApi.act(b, a) : window.morn.act(b, a)),
   changed(fn) {
     refresh = fn;

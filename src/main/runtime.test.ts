@@ -31,7 +31,7 @@ afterEach(() => {
     rmSync(root, { recursive: true, force: true });
 });
 it("ツール数と価格を固定", () => {
-  expect(declarations).toHaveLength(19);
+  expect(declarations).toHaveLength(17);
   expect(charge(flash, 8000, 400, 6000)).toBe(1780);
   expect(charge(pro, 8000, 400, 0, true)).toBe(7500);
 });
@@ -76,6 +76,7 @@ it("記録は担当内に限り他者からは読取のみ", async () => {
 });
 it("別担当や重複イベントは無視し本文はタブから取得", async () => {
   const { db, rt, call } = setup();
+  db.run("INSERT INTO bindings VALUES('B','x','B','tab')");
   db.run("INSERT INTO jobs VALUES('B','x','req',2,'working')");
   const tab = { owner: "B", id: "x", agent: "codex" };
   const event = { event: "state", state: "done", tab, answer: "偽" };
@@ -126,6 +127,7 @@ it("共有キャッシュを再利用し、チャットから依頼承認カー�
       },
       caches: { create },
     }) as any;
+  db.run("INSERT INTO bindings VALUES('B','x','B','tab')");
   await rt.act("B", { kind: "chat", text: "調査を依頼" });
   await rt.act("MornBot", { kind: "chat", text: "調査を依頼" });
   expect(create).toHaveBeenCalledTimes(1);
@@ -224,18 +226,14 @@ it("担当別の指示は次の会話へ反映し、他の担当と共有キャ�
   expect(rt.prompt("MornBot").text).toBe("");
   expect(new Runtime(db, root).prompt("B").text).toBe("大阪弁で話す");
   rt.ai.credential = () => "test-only";
-  const create = vi
-    .fn()
-    .mockResolvedValue({
-      name: "cachedContents/sample",
-      usageMetadata: { totalTokenCount: 1500 },
-    });
-  const generateContent = vi
-    .fn()
-    .mockResolvedValue({
-      text: "こんにちは！",
-      usageMetadata: { totalTokenCount: 2100, promptTokenCount: 2000 },
-    });
+  const create = vi.fn().mockResolvedValue({
+    name: "cachedContents/sample",
+    usageMetadata: { totalTokenCount: 1500 },
+  });
+  const generateContent = vi.fn().mockResolvedValue({
+    text: "こんにちは！",
+    usageMetadata: { totalTokenCount: 2100, promptTokenCount: 2000 },
+  });
   rt.ai.client = () =>
     ({
       models: {
@@ -279,4 +277,64 @@ it("自己編集は本人との会話で自分の指示に限り、以前の内�
   expect(rt.savePrompt("B", "token=example", version, "user")).toBeTruthy();
   expect(rt.savePrompt("B", p.text, version, "user")).toBe("");
   expect(rt.prompt("B").text).toBe(p.text);
+});
+it("エージェントはタブ無しで作成し、任意の1タブを排他的に割り当てて解除できる", async () => {
+  const { rt, db, call } = setup();
+  expect(rt.createAgent("編集担当")).toBe("");
+  expect(rt.createAgent("編集担当")).toBeTruthy();
+  const b = "編集担当";
+  db.add(b, "履歴");
+  rt.savePrompt(b, "編集する", rt.prompt(b).version, "user");
+  expect((await rt.load(b)).connected).toBe(false);
+  expect(call).not.toHaveBeenCalled();
+  const tabs = [
+    { id: "x", owner: "他", name: "別の名前", agent: "codex", state: "idle" },
+    { id: "y", owner: b, name: b, agent: "codex", state: "idle" },
+  ];
+  call.mockImplementation(async (cmd) => (cmd === "list_tabs" ? { tabs } : {}));
+  await expect(rt.deck.owned(b)).rejects.toThrow();
+  expect((await rt.load(b, true)).availableTabs).toHaveLength(2);
+  const bind = { kind: "bindTab", tab: "x", version: "" };
+  await rt.act(b, bind);
+  expect((await rt.deck.owned(b)).id).toBe("x");
+  await expect(rt.act("B", bind)).rejects.toThrow();
+  await expect(rt.act(b, { ...bind, tab: "y" })).rejects.toThrow();
+  await rt.tool(b, { name: "mdeck_send", args: { text: "調査" } }, 0);
+  await rt.act(b, { ...bind, version: "x", tab: "" });
+  expect((await rt.load(b)).cards[0].answer).toBeTruthy();
+  expect(db.history(b)[0].text).toBe("履歴");
+  expect(rt.prompt(b).text).toBe("編集する");
+  expect(call.mock.calls.every(([c]) => c === "list_tabs")).toBe(true);
+});
+it("新規タブは返された ID を割り当て、作業中の付け替えを拒否", async () => {
+  const { rt, db, call, root } = setup();
+  const tab = {
+    id: "new",
+    owner: "B",
+    name: "開発",
+    agent: "codex",
+    state: "idle",
+  };
+  call.mockResolvedValue({ tab, tabs: [tab] });
+  await rt.act("B", {
+    kind: "createTab",
+    text: "開発",
+    version: "",
+    cwd: root,
+    agent: "codex",
+  });
+  expect(call).toHaveBeenCalledWith("open_tab", {
+    owner: "B",
+    name: "開発",
+    agent: "codex",
+    cwd: root,
+    auto_yes: true,
+    wait: false,
+  });
+  expect((await rt.load("B")).binding?.tab).toBe("new");
+  db.run("INSERT INTO jobs VALUES('B','new','req',1,'working')");
+  await expect(
+    rt.act("B", { kind: "bindTab", version: "new", tab: "" }),
+  ).rejects.toThrow();
+  expect(db.binding("B")?.tab).toBe("new");
 });

@@ -178,7 +178,7 @@ else
         if (typeof b !== "string" || !s.bots().includes(b)) throw Error();
         if (method === "load")
           return {
-            ...(await rt.load(b, a === true && !client)),
+            ...(await rt.load(b, a === true)),
             ...(!client
               ? {
                   updateStatus: app.getVersion() + " · " + status,
@@ -197,9 +197,23 @@ else
             "stop",
             "push",
             "savePrompt",
+            "createAgent",
+            "bindTab",
+            "createTab",
           ].includes(a.kind)
         )
           throw Error();
+        if (a.kind === "createAgent") return rt.createAgent(a.text);
+        if (a.kind === "createTab" || a.kind === "bindTab") {
+          try {
+            await rt.bind(b, a);
+            return "";
+          } catch {
+            return a.kind === "createTab"
+              ? "作成を確認できません。タブ一覧で重複を確認し、ホストのフォルダとタブ名を確認してください。"
+              : "割り当てを変更できません。作業中か、別の担当が使用中です。一覧を更新してください。";
+          }
+        }
         if (a.kind === "savePrompt")
           return rt.savePrompt(b, a.text, a.version, "user");
         if (client && a.kind === "push") {
@@ -246,8 +260,9 @@ else
         }
         if (a.kind === "hook") {
           if (!hook.listening) throw Error();
-          await rt.deck.owned(b);
-          await rt.deck.call("add_webhook", { owner: b, url });
+          const { owner } = await rt.deck.owned(b);
+          if (!owner) throw Error();
+          await rt.deck.call("add_webhook", { owner, url });
           s.add(b, "完了と質問の通知を登録しました");
           return "";
         }

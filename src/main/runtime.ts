@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import {
   readFileSync,
@@ -14,7 +15,7 @@ import cron, { type ScheduledTask } from "node-cron";
 import type { FunctionCall } from "@google/genai";
 import type { Action, Snapshot, AgentPrompt } from "../api";
 import { Agent, flash, pro, key } from "./agent";
-import { Deck, safe, relevant } from "./deck";
+import { Deck, eligible, safe, relevant } from "./deck";
 import { Jobs } from "./jobs";
 import { Store } from "./store";
 import { mask } from "./policy";
@@ -124,14 +125,93 @@ export class Runtime {
     this.s.notify(b);
     return "";
   }
-  async load(b: string, owners = false): Promise<Snapshot> {
-    const tabs = await this.deck.list().catch(() => null);
-    if (owners)
-      for (const t of tabs ?? [])
-        if (valid(t.owner))
-          this.s.run("INSERT OR IGNORE INTO bots VALUES(?)", t.owner);
+  createAgent(name: unknown) {
+    if (
+      typeof name !== "string" ||
+      !valid(name) ||
+      ["__proto__", "constructor", "prototype"].includes(name)
+    )
+      return "名前は64文字以内の文字・数字・ハイフン・下線で指定してください";
+    if (this.s.bots().includes(name)) return "同じ名前のエージェントがいます";
+    this.s.run("INSERT INTO bots VALUES(?)", name);
+    this.s.notify(name);
+    return "";
+  }
+  async bind(b: string, a: Action) {
+    await this.jobs.exclusive(b, async () => {
+      if (
+        !this.s.bots().includes(b) ||
+        this.active.has(b) ||
+        (this.s.binding(b)?.tab ?? "") !== a.version ||
+        this.s.one("SELECT bot FROM jobs WHERE bot=?", b)
+      )
+        throw Error();
+      let t;
+      if (a.kind === "createTab") {
+        const name = a.text?.trim() ?? "";
+        const dir = a.cwd?.trim() || "~";
+        const cwd =
+          dir === "~"
+            ? homedir()
+            : dir.startsWith("~/")
+              ? join(homedir(), dir.slice(2))
+              : dir;
+        if (
+          !valid(name) ||
+          [...name].length > 32 ||
+          /^\d+$/.test(name) ||
+          !isAbsolute(cwd) ||
+          !lstatSync(cwd).isDirectory() ||
+          !["codex", "claude"].includes(a.agent ?? "")
+        )
+          throw Error();
+        t = (
+          await this.deck.call("open_tab", {
+            name,
+            owner: b,
+            cwd,
+            agent: a.agent,
+            auto_yes: true,
+            wait: false,
+          })
+        ).tab;
+        if (!t?.id || t.owner !== b) throw Error();
+      } else if (a.kind === "bindTab" && a.tab) {
+        t = (await this.deck.list()).find((t) => t.id === a.tab);
+        if (!t || !eligible(t)) throw Error();
+      } else if (a.kind !== "bindTab" || a.tab !== "") throw Error();
+      if (t)
+        this.s.run(
+          "INSERT INTO bindings VALUES(?,?,?,?) ON CONFLICT(bot) DO UPDATE SET tab=excluded.tab,owner=excluded.owner,name=excluded.name",
+          b,
+          t.id,
+          t.owner ?? "",
+          mask(t.name || t.id),
+        );
+      else this.s.run("DELETE FROM bindings WHERE bot=?", b);
+      this.s.run(
+        "UPDATE cards SET answer='割り当て変更' WHERE bot=? AND answer IS NULL AND (kind='dispatch' OR (kind='operation' AND json_extract(data,'$.name') LIKE 'mdeck_%'))",
+        b,
+      );
+      this.s.notify(b);
+    });
+  }
+  async load(b: string, listTabs = false): Promise<Snapshot> {
     if (!this.s.bots().includes(b)) throw Error();
-    const matches = tabs?.filter((t) => t.owner === b);
+    const binding = this.s.binding(b);
+    const tabs =
+      listTabs || binding ? await this.deck.list().catch(() => null) : null;
+    const match = tabs?.find(
+      (t) =>
+        t.id === binding?.tab &&
+        (t.owner ?? "") === binding?.owner &&
+        eligible(t),
+    );
+    const used = new Set(
+      this.s
+        .rows("SELECT tab FROM bindings WHERE bot<>?", b)
+        .map((row) => row.tab),
+    );
     const cards = this.s
       .rows(
         "SELECT id,bot,prompt,options,kind,answer FROM cards WHERE bot=? ORDER BY answer IS NULL DESC,id DESC",
@@ -149,7 +229,21 @@ export class Runtime {
       routines: this.routines(b),
       running: !!this.s.one("SELECT bot FROM jobs WHERE bot=?", b),
       paused: this.paused,
-      connected: matches?.length === 1,
+      binding: binding && {
+        tab: binding.tab,
+        name: mask(match?.name || binding.name),
+      },
+      availableTabs: listTabs
+        ? tabs
+            ?.filter((t) => eligible(t) && !used.has(t.id))
+            .map((t) => ({
+              id: t.id,
+              name: mask(t.name || t.id),
+              agent: t.agent,
+              state: t.state,
+            }))
+        : undefined,
+      connected: !!match,
       remote: this.remote,
       enabled: this.enabled,
       model: this.definitions.get(b)?.model ?? flash,
@@ -241,16 +335,18 @@ export class Runtime {
         );
         break;
       case "mdeck_list_tabs":
-        return (await this.deck.list())
-          .filter((t) => t.owner === b)
-          .map((t) => ({ state: t.state, agent: t.agent }));
+        if (!this.s.binding(b)) return [];
+        return [await this.deck.owned(b)].map((t) => ({
+          state: t.state,
+          agent: t.agent,
+        }));
       case "mdeck_get_answer":
         await this.poll(b);
         return this.s.history(b, 1);
       case "mdeck_list_inputs":
         return (
           await this.deck.call("list_inputs", {
-            owner: b,
+            tab: (await this.deck.owned(b)).id,
             since: a.since,
             limit: Math.min(20, Math.max(1, a.limit || 5)),
           })
@@ -284,6 +380,13 @@ export class Runtime {
       case "list_routines":
         return this.routines(b);
       case "mdeck_send":
+        if (!this.s.binding(b)) {
+          this.s.add(
+            b,
+            "このエージェントに mdeck のタブを割り当ててください。",
+          );
+          return "未割り当て";
+        }
         if (!safe(a.text)) throw Error();
         this.s.ask(
           b,
@@ -298,8 +401,7 @@ export class Runtime {
         return "本人の回答待ち";
       case "mdeck_press_keys":
         if (a.keys !== "Esc" && a.keys !== "\u001b") throw Error();
-      case "mdeck_open_tab":
-      case "mdeck_update_tab":
+
       case "upsert_routine":
       case "pause_routine":
       case "delete_routine":
@@ -352,6 +454,7 @@ export class Runtime {
         image,
         prompt.text,
         direct && !mail.length ? prompt.version : undefined,
+        !!this.s.binding(b),
       );
       for (const m of mail) this.s.run("DELETE FROM inbox WHERE id=?", m.id);
     } catch (e: any) {
@@ -398,33 +501,7 @@ export class Runtime {
   }
   async operation(b: string, a: any) {
     if (a.name === "mdeck_press_keys") return this.jobs.stop(b);
-    if (a.name === "mdeck_open_tab") {
-      const bot = this.definitions.get(b);
-      if (
-        !bot?.cwd ||
-        !isAbsolute(bot.cwd) ||
-        !["codex", "claude"].includes(bot.agent ?? "") ||
-        (await this.deck.list()).some((t) => t.owner === b || t.name === b)
-      )
-        throw Error();
-      await this.deck.call("open_tab", {
-        owner: b,
-        name: b,
-        cwd: bot.cwd,
-        agent: bot.agent,
-        auto_yes: true,
-        wait: false,
-      });
-    } else if (a.name === "mdeck_update_tab") {
-      const t = await this.deck.owned(b);
-      if (t.busy) throw Error();
-      await this.deck.call("update_tab", {
-        tab: t.id,
-        owner: b,
-        name: b,
-        auto_yes: true,
-      });
-    } else if (a.name === "upsert_routine") {
+    if (a.name === "upsert_routine") {
       if (
         !cron.validate(a.cron) ||
         a.cron.trim().split(/\s+/).length !== 5 ||
@@ -469,16 +546,17 @@ export class Runtime {
     if (!r || this.paused || !this.enabled || this.active.has(r.bot)) return;
     const b = r.bot,
       now = Date.now() / 1000;
-    const tab = (await this.deck.list())
-      .filter((t) => t.owner === b)
-      .map((t) => [t.id, t.state]);
-    const changed = (
-      await this.deck.call("list_inputs", {
-        owner: b,
-        since: r.since,
-        limit: 1,
-      })
-    ).inputs.length;
+    const assigned = this.s.binding(b) ? await this.deck.owned(b) : undefined;
+    const tab = assigned ? [assigned.id, assigned.state] : [];
+    const changed = assigned
+      ? (
+          await this.deck.call("list_inputs", {
+            tab: assigned.id,
+            since: r.since,
+            limit: 1,
+          })
+        ).inputs.length
+      : 0;
     const chat = this.s.one(
       "SELECT max(rowid) n FROM messages WHERE bot=? AND role='user'",
       b,
@@ -506,11 +584,11 @@ export class Runtime {
       await this.jobs.exclusive(b, () => this.jobs.poll(b));
   }
   async event(e: any) {
-    if (!relevant(e) || !e.tab?.owner) return;
+    if (!relevant(e) || typeof e.tab?.id !== "string") return;
     const j = this.s.one(
-      "SELECT * FROM jobs WHERE bot=? AND tab=?",
-      e.tab.owner,
+      "SELECT j.bot FROM jobs j JOIN bindings x ON j.bot=x.bot AND j.tab=x.tab WHERE j.tab=? AND x.owner=?",
       e.tab.id,
+      e.tab.owner ?? "",
     );
     if (j) await this.poll(j.bot);
   }
@@ -519,6 +597,7 @@ export class Runtime {
     const text = mask(String(a.text ?? ""))
       .trim()
       .slice(0, 4000);
+    if (a.kind === "bindTab" || a.kind === "createTab") return this.bind(b, a);
     if (a.kind === "resume" && this.paused) {
       this.s.set("paused", "0");
       this.s.notify(b);
@@ -565,13 +644,7 @@ export class Runtime {
       if (a.kind === "dispatch" && safe(a.text ?? "") && a.text!.length <= 4000)
         return this.jobs.start(b, text, a.fresh);
       if (
-        [
-          "upsert_routine",
-          "delete_routine",
-          "pause_routine",
-          "mdeck_open_tab",
-          "mdeck_update_tab",
-        ].includes(a.kind)
+        ["upsert_routine", "delete_routine", "pause_routine"].includes(a.kind)
       )
         return this.operation(b, { ...a, name: a.kind, prompt: text });
       if (a.kind !== "answer" || !a.id) throw Error();

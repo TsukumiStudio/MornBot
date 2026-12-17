@@ -4,6 +4,7 @@ import { Deck, relevant } from "./deck";
 import { Store } from "./store";
 function setup() {
   const s = new Store(":memory:");
+  s.run("INSERT INTO bindings VALUES('bot','tab','bot','tab')");
   const tab = { id: "tab", owner: "bot", agent: "codex", state: "idle" };
   const calls: any[] = [];
   const r: any = { tab, seq: 6, state: "working" };

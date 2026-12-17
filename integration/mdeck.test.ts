@@ -57,6 +57,7 @@ it.skipIf(
         owner,
         url: "http://127.0.0.1:" + port + "/events",
       });
+      await rt.act(owner, { kind: "bindTab", tab: tab.id, version: "" });
       const t = await rt.deck.owned(owner);
       expect(t.state).toBe("idle");
       await rt.act(owner, { kind: "dispatch", text: "接続を確認" });

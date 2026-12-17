@@ -20,6 +20,8 @@ export class Store {
  CREATE TABLE IF NOT EXISTS routines(id INTEGER PRIMARY KEY,bot TEXT,cron TEXT,prompt TEXT,paused INTEGER DEFAULT 0,stamp TEXT DEFAULT '',since INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS inbox(id INTEGER PRIMARY KEY,bot TEXT,text TEXT,depth INTEGER,priority INTEGER);
  CREATE TABLE IF NOT EXISTS batches(name TEXT PRIMARY KEY,bot TEXT,meter INTEGER,model TEXT);
+ CREATE TABLE IF NOT EXISTS bindings(bot TEXT PRIMARY KEY,tab TEXT UNIQUE NOT NULL,owner TEXT NOT NULL,name TEXT NOT NULL);
+ INSERT OR IGNORE INTO bindings SELECT bot,tab,bot,bot FROM jobs WHERE tab IS NOT NULL;
  CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY,value TEXT);`);
   }
   run(q: string, ...a: SQLInputValue[]) {
@@ -36,6 +38,11 @@ export class Store {
   }
   set(k: string, v: string) {
     this.run("INSERT OR REPLACE INTO kv VALUES(?,?)", k, v);
+  }
+  binding(
+    bot: string,
+  ): { tab: string; owner: string; name: string } | undefined {
+    return this.one("SELECT tab,owner,name FROM bindings WHERE bot=?", bot);
   }
   bots(): string[] {
     return this.rows("SELECT name FROM bots ORDER BY rowid").map((r) => r.name);

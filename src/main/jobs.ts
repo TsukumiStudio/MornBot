@@ -6,7 +6,9 @@ export class Jobs {
   constructor(
     public s: Store,
     public d: Deck,
-  ) {}
+  ) {
+    d.binding = (b) => s.binding(b);
+  }
   async exclusive(b: string, fn: () => Promise<void>) {
     if (this.locks.has(b)) throw Error("処理中");
     this.locks.add(b);
@@ -47,12 +49,13 @@ export class Jobs {
   async poll(b: string, timeout?: number) {
     const j = this.s.one("SELECT * FROM jobs WHERE bot=?", b);
     if (!j?.seq) return;
-    await this.d.owned(b, j.tab);
+    const assigned = await this.d.owned(b, j.tab);
     const r = await this.d.call("get_answer", {
       tab: j.tab,
       timeout_ms: timeout,
     });
-    if (r.tab?.id !== j.tab || r.tab?.owner !== b) return;
+    if (r.tab?.id !== j.tab || (r.tab?.owner ?? "") !== (assigned.owner ?? ""))
+      return;
     if (r.seq > j.seq) {
       this.finish(b, "【停止】回答番号が変わったため転記を中止しました");
       return;

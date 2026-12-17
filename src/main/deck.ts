@@ -87,22 +87,25 @@ export function request(bot: string, text: string) {
     "\n【報告方法】通知は完了と質問のみ。結果と未確認点を日本語で報告。外部送信・課金・公開・破壊的操作は実行せず質問する。"
   );
 }
+export function eligible(t: Tab) {
+  return !!t.id && !t.self && !t.yolo && !!t.agent && t.agent !== "shell";
+}
 export class Deck {
+  binding: (bot: string) => { tab: string; owner: string } | undefined = () =>
+    undefined;
   constructor(public call: Wire = wire) {}
   async list(): Promise<Tab[]> {
     return (await this.call("list_tabs")).tabs;
   }
   async owned(bot: string, id?: string) {
-    const matches = (await this.list()).filter((t) => t.owner === bot);
+    const binding = this.binding(bot);
+    if (!binding || (id && binding.tab !== id)) throw Error("タブ未割り当て");
+    const matches = (await this.list()).filter((t) => t.id === binding.tab);
     const t = matches[0];
     if (
       matches.length !== 1 ||
-      !t ||
-      t.self ||
-      t.agent === "shell" ||
-      !t.agent ||
-      t.yolo ||
-      (id && t.id !== id)
+      !eligible(t) ||
+      (t.owner ?? "") !== binding.owner
     )
       throw Error("担当タブを一意に特定できません");
     return t;

@@ -25,6 +25,8 @@ export interface AgentPrompt {
 }
 export interface Snapshot {
   agentPrompt?: AgentPrompt;
+  binding?: { tab: string; name: string };
+  availableTabs?: { id: string; name: string; agent: string; state: string }[];
   bots: string[];
   tabs: number | null;
   key: boolean;
@@ -53,6 +55,9 @@ export interface Snapshot {
 }
 export interface Action {
   kind: string;
+  tab?: string;
+  cwd?: string;
+  agent?: string;
   version?: string;
   text?: string;
   id?: number;
@@ -64,7 +69,7 @@ export interface Action {
 }
 export interface Api {
   clientOnly?: boolean;
-  load: (bot: string, importOwners?: boolean) => Promise<Snapshot>;
+  load: (bot: string, listTabs?: boolean) => Promise<Snapshot>;
   act: (bot: string, action: Action) => Promise<string>;
   changed: (callback: () => void) => void;
 }

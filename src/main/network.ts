@@ -26,7 +26,7 @@ export function webhook(rt: Runtime, port = 47361) {
           if (
             relevant(e) &&
             typeof e.tab?.id === "string" &&
-            typeof e.tab?.owner === "string"
+            (e.tab.owner == null || typeof e.tab.owner === "string")
           )
             void rt.event(e).catch(() => {});
         } catch {
