@@ -46,6 +46,7 @@ export interface Snapshot {
     tokens: number;
   }[];
   running: boolean;
+  unconfirmed?: string;
   thinking?: boolean;
   paused: boolean;
   connected: boolean;

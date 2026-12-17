@@ -213,7 +213,7 @@ export class Runtime {
         .rows("SELECT tab FROM bindings WHERE bot<>?", b)
         .map((row) => row.tab),
     );
-    const job = this.s.one("SELECT state FROM jobs WHERE bot=?", b);
+    const job = this.s.one("SELECT rid,seq,state FROM jobs WHERE bot=?", b);
     const cards = this.s
       .rows(
         "SELECT id,bot,prompt,options,kind,answer,messageId FROM cards WHERE bot=? ORDER BY answer IS NULL DESC,id DESC",
@@ -239,6 +239,8 @@ export class Runtime {
       cards,
       routines: this.routines(b),
       running: !!job,
+      unconfirmed:
+        job?.seq === null && !this.jobs.locks.has(b) ? job.rid : undefined,
       thinking: this.active.has(b),
       paused: this.paused,
       binding: binding && {
@@ -623,12 +625,23 @@ export class Runtime {
     if (a.kind === "stop")
       return this.jobs.exclusive(b, () => this.jobs.stop(b));
     if (a.kind === "release")
-      return this.jobs.exclusive(b, async () =>
+      return this.jobs.exclusive(b, async () => {
+        if (
+          !a.version ||
+          !this.s.one(
+            "SELECT 1 FROM jobs WHERE bot=? AND rid=? AND seq IS NULL",
+            b,
+            a.version,
+          )
+        )
+          throw new DeckError(
+            "依頼の状態が変わりました。最新の内容を確認してください。",
+          );
         this.jobs.finish(
           b,
-          "【停止】追跡を解除しました。タブの作業は継続します。",
-        ),
-      );
+          "追跡を解除しました。タブには停止指示も再送もしていません。",
+        );
+      });
     if (a.kind === "reload") {
       this.configure();
       return;

@@ -497,3 +497,34 @@ it("旧版の未回答を保ち、再起動しても新しい質問は履歴と�
   ]);
   reopened.db.close();
 });
+
+it("受付不明のときだけ、確認した依頼の追跡を停止や再送なしで解除できる", async () => {
+  const { rt, db, call } = setup();
+  db.run("INSERT INTO bindings VALUES('B','x','B','tab')");
+  const tab = { id: "x", owner: "B", state: "idle", agent: "codex" };
+  call.mockImplementation(async (cmd) => {
+    if (cmd === "send") throw Error("通信切断");
+    return { tabs: [tab] };
+  });
+  await rt.tool("B", { name: "mdeck_send", args: { text: "確認" } }, 0);
+  const card = (await rt.load("B")).cards[0];
+  await rt.act("B", { kind: "answer", id: card.id, n: 0 });
+  const { unconfirmed } = await rt.load("B");
+  expect(unconfirmed).toBeTruthy();
+  await expect(
+    rt.act("B", { kind: "release", version: "別件" }),
+  ).rejects.toThrow();
+  await rt.act("B", { kind: "release", version: unconfirmed });
+  expect((await rt.load("B")).running).toBe(false);
+  db.run("INSERT INTO jobs VALUES('B','x','new',1,'working')");
+  await expect(
+    rt.act("B", { kind: "release", version: unconfirmed }),
+  ).rejects.toThrow();
+  await expect(
+    rt.act("B", { kind: "release", version: "new" }),
+  ).rejects.toThrow();
+  expect((await rt.load("B")).running).toBe(true);
+  expect(
+    call.mock.calls.filter(([cmd]) => cmd !== "list_tabs").map(([cmd]) => cmd),
+  ).toEqual(["send"]);
+});

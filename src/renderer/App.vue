@@ -503,11 +503,13 @@ onMounted(async () => {
                 ? "オフライン"
                 : state.paused
                   ? "推論停止中"
-                  : state.running
-                    ? "作業中"
-                    : state.thinking
-                      ? "返信中…"
-                      : ""
+                  : state.unconfirmed
+                    ? "受付未確認"
+                    : state.running
+                      ? "作業中"
+                      : state.thinking
+                        ? "返信中…"
+                        : ""
             }}
           </div>
         </div>
@@ -528,7 +530,7 @@ onMounted(async () => {
           }}</span>
         </button>
         <button
-          v-if="state.running"
+          v-if="state.running && !state.unconfirmed && !offline"
           class="stop"
           aria-label="停止"
           :disabled="busy"
@@ -932,6 +934,7 @@ onMounted(async () => {
           :replying="replyId"
           @choose="(id, n) => act({ kind: 'answer', id, n })"
           @reply="reply"
+          @release="(version) => act({ kind: 'release', version })"
           @suggest="
             (s) => {
               draft = s + '\n' + draft;

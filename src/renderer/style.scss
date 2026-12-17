@@ -160,7 +160,7 @@ input:disabled {
     transform: none;
   }
 }
-:where(.panel, .gate, .choices, .actions, article) button {
+:where(.panel, .gate, .choices, .actions, .recovery, article) button {
   border-color: $control;
   background: white;
   color: $deep;
@@ -447,6 +447,21 @@ article {
     width: fit-content;
     max-width: 90%;
     border-radius: $panel 4px $panel $panel;
+  }
+}
+.recovery {
+  background: $paper;
+  border: 1px solid $line;
+  border-radius: 12px;
+  padding: $panel;
+  summary {
+    min-height: var(--target);
+    line-height: var(--target);
+    color: $danger;
+    font-weight: 600;
+  }
+  p {
+    margin: $gap 0 $panel;
   }
 }
 .archive summary {

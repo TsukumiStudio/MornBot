@@ -5,7 +5,7 @@ import { Share } from "@capacitor/share";
 import MarkdownIt from "markdown-it";
 import DOMPurify from "dompurify";
 import type { Snapshot } from "../api";
-import { mobile } from "./client";
+import { client, mobile } from "./client";
 import { canReply, conversation } from "./chat";
 
 const props = defineProps<{
@@ -18,6 +18,7 @@ const props = defineProps<{
 defineEmits<{
   choose: [id: number, n: number];
   reply: [id: number];
+  release: [version: string];
   suggest: [text: string];
 }>();
 const md = new MarkdownIt({ html: false, breaks: true }).disable([
@@ -175,6 +176,24 @@ defineExpose({ bottom });
         </template>
         <div v-else-if="m" class="body" v-html="render(m.text)"></div>
       </div>
+      <details
+        v-if="state.unconfirmed && !offline"
+        :key="state.unconfirmed"
+        class="recovery"
+      >
+        <summary>依頼の追跡を解除する</summary>
+        <p v-if="client">
+          ホストの Mac で担当タブを確認し、追跡を解除してください。
+        </p>
+        <template v-else>
+          <p>
+            担当タブで依頼が届いたか確認してください。追跡を解除してもタブの作業は止まらず、自動で再送もしません。
+          </p>
+          <button :disabled="busy" @click="$emit('release', state.unconfirmed)">
+            確認済み・追跡を解除
+          </button>
+        </template>
+      </details>
     </div>
   </section>
 </template>
