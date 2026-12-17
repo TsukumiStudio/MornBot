@@ -21,6 +21,7 @@ import { allowed, mask } from "./policy";
 export const flash = "gemini-3.5-flash-lite",
   pro = "gemini-4-hydrogen";
 const secrets = join(homedir(), ".mornAI");
+const keyFile = "mornbot-gemini-api-key";
 export function saveKey(input: string, dir = secrets) {
   const value = input.trim();
   if (!/^[A-Za-z0-9_-]{20,256}$/.test(value)) throw Error();
@@ -28,14 +29,14 @@ export function saveKey(input: string, dir = secrets) {
   const temp = join(dir, randomUUID());
   try {
     writeFileSync(temp, value, { flag: "wx", mode: 0o600 });
-    renameSync(temp, join(dir, "gemini-api-key"));
+    renameSync(temp, join(dir, keyFile));
   } finally {
     rmSync(temp, { force: true });
   }
 }
-export function key() {
+export function key(dir = secrets) {
   try {
-    return readFileSync(join(secrets, "gemini-api-key"), "utf8").trim();
+    return readFileSync(join(dir, keyFile), "utf8").trim();
   } catch {
     return "";
   }
