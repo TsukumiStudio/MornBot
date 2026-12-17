@@ -21,13 +21,22 @@ export class Jobs {
     if (!safe(text) || this.s.one("SELECT bot FROM jobs WHERE bot=?", b))
       throw Error("送信不可");
     const rid = randomUUID();
-    this.s.run("INSERT INTO jobs VALUES(?,?,?,NULL,'sending')", b, t.id, rid);
+    let sent = false;
     try {
-      const seq = await this.d.dispatch(b, t.id, text, rid, fresh);
+      const seq = await this.d.dispatch(b, t.id, text, rid, fresh, () => {
+        this.s.run(
+          "INSERT INTO jobs VALUES(?,?,?,NULL,'sending')",
+          b,
+          t.id,
+          rid,
+        );
+        sent = true;
+      });
       this.s.run("UPDATE jobs SET seq=?,state='working' WHERE bot=?", seq, b);
       this.s.add(b, text, "user");
       await this.poll(b, 400).catch(() => {});
-    } catch {
+    } catch (e) {
+      if (!sent) throw e;
       this.s.run("UPDATE jobs SET state='unknown' WHERE bot=?", b);
       this.s.add(
         b,
@@ -44,20 +53,31 @@ export class Jobs {
       timeout_ms: timeout,
     });
     if (r.tab?.id !== j.tab || r.tab?.owner !== b) return;
+    if (r.seq > j.seq) {
+      this.finish(b, "【停止】回答番号が変わったため転記を中止しました");
+      return;
+    }
+    const needsChoice =
+      r.state !== "auth_required" &&
+      (r.options?.length || ["waiting", "blocked"].includes(r.state));
+    const q = needsChoice ? question(r) : undefined;
+    const current = q ? JSON.stringify({ rid: j.rid, ...q }) : "";
+    const closed = this.s.run(
+      "UPDATE cards SET answer='受付終了' WHERE bot=? AND kind='choice' AND answer IS NULL AND data<>?",
+      b,
+      current,
+    );
+    if (closed.changes) this.s.notify(b);
     if (r.state === "auth_required") {
       if (j.state !== r.state)
         this.s.add(
           b,
           "【質問】mdeck 側でログインしてください。認証情報は入力しないでください。",
         );
-    } else if (r.options?.length || ["waiting", "blocked"].includes(r.state)) {
-      const q = question(r);
+    } else if (q) {
       this.s.ask(b, "choice", q.prompt, q.options, { rid: j.rid, ...q });
     } else if (r.state === "done" && r.seq === j.seq) {
       this.finish(b, "【完了】" + (r.answer || "完了しました"));
-      return;
-    } else if (r.seq > j.seq) {
-      this.finish(b, "【停止】回答番号が変わったため転記を中止しました");
       return;
     }
     this.s.run("UPDATE jobs SET state=? WHERE bot=?", r.state ?? "working", b);

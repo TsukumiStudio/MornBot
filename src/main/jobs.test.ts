@@ -68,9 +68,10 @@ it("別件だけ初期化し、待機復帰後に依頼する", async () => {
   expect(sends[1].force).toBe(true);
 });
 it("作業中のタブを初期化しない", async () => {
-  const { j, tab, calls } = setup();
+  const { j, tab, calls, s } = setup();
   tab.state = "working";
-  await j.start("bot", "調査", true);
+  await expect(j.start("bot", "調査", true)).rejects.toThrow();
+  expect(s.one("SELECT count(*) n FROM jobs").n).toBe(0);
   expect(calls.some((c) => c.cmd === "send")).toBe(false);
 });
 it("停止は該当タブの Esc に限定", async () => {
@@ -80,4 +81,29 @@ it("停止は該当タブの Esc に限定", async () => {
   expect(calls.filter((c) => c.cmd === "press_keys")).toEqual([
     { cmd: "press_keys", tab: "tab", keys: "\u001b" },
   ]);
+});
+it("送信後に応答が欠落した場合は同じタブへの再送を止める", async () => {
+  const { j, s } = setup();
+  const call = j.d.call;
+  j.d.call = async (cmd, a) => {
+    if (cmd === "send") throw Error();
+    return call(cmd, a);
+  };
+  await j.start("bot", "調査");
+  expect(s.one("SELECT state FROM jobs").state).toBe("unknown");
+  await expect(j.start("bot", "再送")).rejects.toThrow();
+});
+it("更新済みの質問と認証待ちから古い回答欄を除く", async () => {
+  const { j, s, r } = setup();
+  await j.start("bot", "調査");
+  Object.assign(r, { state: "waiting", options: [{ label: "A", n: 1 }] });
+  await j.poll("bot");
+  r.options[0].label = "B";
+  await j.poll("bot");
+  const pending = () =>
+    s.rows("SELECT options FROM cards WHERE answer IS NULL");
+  expect(pending()).toEqual([{ options: '["B"]' }]);
+  r.state = "auth_required";
+  await j.poll("bot");
+  expect(pending()).toEqual([]);
 });

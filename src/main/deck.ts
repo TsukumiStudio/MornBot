@@ -113,6 +113,7 @@ export class Deck {
     text: string,
     rid: string,
     fresh: boolean,
+    beforeSend: () => void,
   ) {
     const payload = request(bot, text);
     const ready = async () => {
@@ -137,6 +138,7 @@ export class Deck {
         throw Error("初期化を確認できません");
     }
     await ready();
+    beforeSend();
     const r = await this.call("send", {
       tab: id,
       text: payload,
