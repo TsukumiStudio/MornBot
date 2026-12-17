@@ -6,21 +6,19 @@ Mac 上の mdeck と Gemini API をつなぐ Electron アプリ。Windows と iO
 
 Apple Silicon 搭載の Mac、macOS 13 以降に対応しています。
 
-DMG 版から移行するときは、先に MornBot を終了します。「アプリケーション」から `MornBot.app` だけを別のフォルダに移してください。同じユーザーアカウントで起動すれば、この Mac にある会話履歴と未回答の質問を引き継げます。
+DMG 版から移行する場合は、トレイから MornBot を終了し、「アプリケーション」の `MornBot.app` だけを別のフォルダに移してください。この Mac の同じアカウントで会話履歴と未回答の質問を引き継げます。
 
 ```sh
 brew install --cask tsukumistudio/tap/mornbot
 ```
 
-Homebrew 版を更新するときは MornBot を終了してから実行してください。
+更新前にトレイから MornBot を終了してください。
 
 ```sh
 brew upgrade --cask tsukumistudio/tap/mornbot
 ```
 
-[GitHub Releases](https://github.com/TsukumiStudio/MornBot/releases/latest) の署名・公証済み DMG からもインストールできます。DMG を開き、MornBot を「アプリケーション」にドラッグしてください。
-
-Gemini のチャットには有料 API の設定が必要です。担当タブへの直接依頼には [MornDeck](https://github.com/TsukumiStudio/MornDeck) を起動し、タブを割り当ててください。Gemini の設定は不要です。
+[GitHub Releases](https://github.com/TsukumiStudio/MornBot/releases/latest) の署名・公証済み DMG を使う場合は、MornBot を「アプリケーション」にドラッグしてください。
 
 ## 開発環境で起動
 
@@ -41,8 +39,8 @@ Node.js 24.22.1 以上と npm を使用する。依存関係は `npm ci` で復�
 ## ホストの設定
 
 1. 「エージェントを追加」で名前を決める。mdeck がなくても会話とプロンプト編集ができる。
-2. 「設定」で Gemini API キーを保存する。保存先はこの Mac の秘密ストアの `mornbot-gemini-api-key`。0.2.4 以降は共通の `gemini-api-key` を読み書きしない。旧版からの自動取り込みも行わない。Google 側の支出上限を確認し、「設定」で有効にする。許可は次回起動にも引き継ぐ。
-3. モデル欄で Gemini、Flex、Batch、担当タブへの直接依頼を選ぶ。直接依頼は Gemini を呼ばない。「依頼する」は担当タブの会話を引き継ぐ。初期化は直接依頼で「別件として初期化」を選んだときだけ行う。作業中や回答待ちで送れなかったときは、同じ依頼から再試行できる。
+2. Gemini の有料 API を使う場合は「設定」で API キーを保存する。保存先はこの Mac の秘密ストアの `mornbot-gemini-api-key`。0.2.4 以降は共通の `gemini-api-key` を読み書きしない。旧版からの自動取り込みも行わない。Google 側の支出上限を確認し、「設定」で有効にする。許可は次回起動にも引き継ぐ。
+3. モデル欄で Gemini、Flex、Batch、担当タブへの直接依頼を選ぶ。直接依頼では [MornDeck](https://github.com/TsukumiStudio/MornDeck) を起動し、担当タブを割り当てる。Gemini の設定は不要。「依頼する」は担当タブの会話を引き継ぐ。初期化は直接依頼で「別件として初期化」を選んだときだけ行う。作業中や回答待ちで送れなかったときは、同じ依頼から再試行できる。
 4. 質問は会話の中で選択するか、「自由に回答」で普段の入力欄から答える。「未回答」で質問の位置へ移動する。依頼の修正は「変更を伝える」を使い、「依頼する」を押すまでタブには送らない。
 5. 通知を使う場合は mdeck 側で担当ごとの Webhook を登録する。ローカルの 47361 番を使う。通知の本文は採用せず、依頼中のタブから回答を照会する。未完了の依頼は5秒おきにも照会する。
 6. リモート操作は「他の端末からの接続を許可」で開始する。別の Mac では「別の Mac に接続」からホストの Tailscale IPv4 を指定し、両端末の番号を照合する。接続中は全担当の閲覧・操作が可能。受け付ける接続は Tailscale の TCP 47362 に限定する。再接続時は再承認が必要。
@@ -74,7 +72,7 @@ bots:
 - 入力の長さは送信前の見積もりで制限する。古い履歴の要約は直近50件の冒頭から抜粋する。費用表示はキャッシュ保存料や応答不明分の予約を含む概算。利用回数は生成・キャッシュ作成の予約件数で、トークン計測と Batch の進捗照会は含まない。
 - 秘密情報のマスキングは既知形式のみ。画像内の文字は検査しない。鍵や認証画面は送らない。端末には最近の履歴が残る。共有端末では使わない。
 - iOS の通知には署名、Push Notifications の権限と、秘密ストアの `mornbot-apns.json` が必要。項目は teamId、keyId、privateKey、production。通知に会話本文は含めない。
-- GitHub Actions は検証用。配布は自動実行しない。Mac 配布版は起動時と6時間ごとに更新を確認する。設定から手動確認も可能。GitHub の公開リリースをログインなしで確認する。MornDrop だけに置いた版は検出しない。
+- GitHub Actions では自動配布しない。Mac 版は起動時と6時間ごとに GitHub の公開リリースをログイン不要で確認する。「設定」からも確認できる。MornDrop 限定の版は対象外。
 
 ## 接続の検証と復旧
 
