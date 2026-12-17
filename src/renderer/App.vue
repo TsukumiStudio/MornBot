@@ -74,16 +74,37 @@ const tabMode = ref("none"),
   cwd = ref(""),
   runner = ref("codex");
 const listing = ref(false);
+const tabStates: Record<string, string> = {
+  idle: "待機中",
+  done: "完了",
+  working: "作業中",
+  starting: "起動中",
+  waiting: "回答待ち",
+  blocked: "確認待ち",
+  auth_required: "ログイン待ち",
+};
+const tabModes = [
+  { value: "existing", label: "既存タブ" },
+  { value: "new", label: "新規作成" },
+  { value: "none", label: "割り当てなし" },
+];
+const tabChanged = computed(
+  () => tabMode.value !== "existing" || tabId.value !== tabVersion.value,
+);
 async function editTab() {
   error.value = "";
   tabVersion.value = tabId.value = state.value?.binding?.tab ?? "";
-  tabMode.value = tabId.value ? "existing" : "none";
+  tabMode.value = "existing";
   tabName.value = /^\d+$/.test(bot.value)
     ? ("Tab-" + bot.value).slice(0, 32)
     : bot.value.slice(0, 32);
   cwd.value = "";
   tabDialog.value?.showModal();
   await refreshTabs();
+  await nextTick();
+  tabDialog.value
+    ?.querySelector(".tabList input:checked")
+    ?.scrollIntoView({ block: "nearest" });
 }
 async function refreshTabs() {
   listing.value = true;
@@ -393,11 +414,18 @@ onMounted(async () => {
     <aside :class="{ shown: menu }">
       <h2>
         <img :src="'./icon.png'" width="30" /> MornBot
-        <button class="compact" @click="menu = false"><ChevronLeft /></button>
+        <button
+          class="compact"
+          aria-label="メニューを閉じる"
+          @click="menu = false"
+        >
+          <ChevronLeft />
+        </button>
       </h2>
       <label
         ><Search :size="17" /><input
           v-model="query"
+          aria-label="エージェントを検索"
           placeholder="エージェントを検索"
       /></label>
       <h4>
@@ -408,11 +436,14 @@ onMounted(async () => {
           v-for="b in visible"
           :key="b"
           :disabled="busy"
-          :class="{ active: bot === b }"
+          :aria-current="page === 'chat' && bot === b ? 'page' : undefined"
+          :class="{ active: page === 'chat' && bot === b }"
           @click="open(b)"
         >
           <MessagesSquare :size="17" /><span>{{ b }}</span
-          ><i v-if="state.pending.includes(b)">?</i>
+          ><i v-if="state.pending.includes(b)" aria-label="未回答あり"
+            ><MessageCircleQuestion :size="17"
+          /></i>
         </button>
         <small v-if="!visible?.length">該当するエージェントがありません</small>
       </nav>
@@ -428,6 +459,7 @@ onMounted(async () => {
         <Plus :size="17" />エージェントを追加
       </button>
       <button
+        :class="{ active: page === 'settings' }"
         @click="
           page = 'settings';
           menu = false;
@@ -435,41 +467,54 @@ onMounted(async () => {
       >
         <Settings :size="17" />設定
       </button>
-      <footer
+      <button
+        class="usage"
+        :class="{ active: page === 'usage' }"
+        aria-label="今月の利用額"
         @click="
           page = 'usage';
           menu = false;
         "
       >
-        <button><Wallet :size="16" />今月の利用額</button
-        ><strong>${{ (state.month / 1e6).toFixed(4) }}</strong> / $70
-        <progress :value="state.month" max="70000000" />{{ state.calls }}
-        回の呼び出し
-      </footer>
+        <span><Wallet :size="16" />今月の利用額</span>
+        <span
+          ><strong>${{ (state.month / 1e6).toFixed(4) }}</strong> / $70</span
+        >
+        <progress :value="state.month" max="70000000" />
+        <small>{{ state.calls }} 回の呼び出し</small>
+      </button>
     </aside>
     <main>
       <header>
-        <button class="compact" @click="menu = true"><Menu /></button
+        <button
+          class="compact"
+          aria-label="メニューを開く"
+          @click="menu = true"
+        >
+          <Menu /></button
         ><button v-if="page !== 'chat'" @click="page = 'chat'">
-          <ChevronLeft :size="18" />戻る</button
-        ><b>{{ bot }}</b>
-        <div class="status">
-          {{
-            offline
-              ? "オフライン"
-              : state.paused
-                ? "推論停止中"
-                : state.running
-                  ? "作業中"
-                  : state.thinking
-                    ? "返信中…"
-                    : ""
-          }}
+          <ChevronLeft :size="18" />戻る
+        </button>
+        <div class="identity">
+          <b>{{ bot }}</b>
+          <div class="status" role="status">
+            {{
+              offline
+                ? "オフライン"
+                : state.paused
+                  ? "推論停止中"
+                  : state.running
+                    ? "作業中"
+                    : state.thinking
+                      ? "返信中…"
+                      : ""
+            }}
+          </div>
         </div>
         <button
           class="promptButton tabButton"
           :disabled="busy || state.running"
-          v-if="!offline && state.agentPrompt"
+          v-if="page === 'chat' && !offline && state.agentPrompt"
           @click="editTab"
           aria-label="mdeck タブの割り当て"
           title="mdeck タブの割り当て"
@@ -484,13 +529,15 @@ onMounted(async () => {
         </button>
         <button
           v-if="state.running"
+          class="stop"
+          aria-label="停止"
           :disabled="busy"
           @click="act({ kind: 'stop' })"
         >
-          <Square :size="15" />停止
+          <Square :size="15" /><span>停止</span>
         </button>
         <button
-          v-if="state.agentPrompt && !offline"
+          v-if="page === 'chat' && state.agentPrompt && !offline"
           class="promptButton"
           :disabled="busy"
           title="このエージェントのプロンプト"
@@ -499,7 +546,13 @@ onMounted(async () => {
         >
           <FilePenLine :size="17" /><span>プロンプト</span>
         </button>
-        <button v-if="!offline" title="更新" :disabled="busy" @click="load()">
+        <button
+          v-if="!offline"
+          title="更新"
+          aria-label="更新"
+          :disabled="busy"
+          @click="load()"
+        >
           <RefreshCw :size="16" />
         </button>
       </header>
@@ -524,7 +577,7 @@ onMounted(async () => {
               placeholder="例　企画相談"
           /></label>
           <div role="alert" v-if="error">{{ error }}</div>
-          <div class="row">
+          <div class="row actions">
             <button
               class="cancel"
               type="button"
@@ -546,47 +599,84 @@ onMounted(async () => {
         @cancel="busy && $event.preventDefault()"
       >
         <form @submit.prevent="assignTab">
-          <h2 id="tabTitle">{{ bot }} の mdeck タブ</h2>
-          <p>
-            作業を依頼するときに使うタブを1つ選べます。変更しても前のタブと会話履歴は残ります。
-          </p>
-          <label
-            >割り当て<select v-model="tabMode" aria-label="割り当て">
-              <option value="none">割り当てなし</option>
-              <option value="existing">既存タブを選ぶ</option>
-              <option value="new">新規タブを作る</option>
-            </select></label
-          >
+          <h2 id="tabTitle">
+            <PanelsTopLeft :size="21" />mdeck タブの割り当て
+          </h2>
+          <p>{{ bot }} の依頼先を選択します。変更しても会話履歴は残ります。</p>
+          <div class="segments" role="radiogroup" aria-label="割り当て">
+            <label v-for="item in tabModes" :key="item.value">
+              <input
+                type="radio"
+                name="tabMode"
+                :value="item.value"
+                v-model="tabMode"
+                :disabled="busy"
+              />
+              {{ item.label }}
+            </label>
+          </div>
           <template v-if="tabMode === 'existing'">
-            <label
-              >タブ<select v-model="tabId" aria-label="既存タブ" required>
-                <option disabled value="">タブを選択</option>
-                <option
-                  v-for="t in state.availableTabs"
-                  :key="t.id"
-                  :value="t.id"
-                >
-                  {{ t.name }} · {{ t.agent }} · {{ t.state }}
-                </option>
-              </select></label
-            >
-            <div class="row">
+            <div class="tabListTitle">
+              <strong>タブ一覧</strong>
               <button
                 type="button"
                 @click="refreshTabs"
                 :disabled="listing || busy"
               >
-                一覧を更新
+                <RefreshCw :size="15" />{{
+                  listing ? "読み込み中…" : "一覧を更新"
+                }}
               </button>
-              <small v-if="listing">読み込み中…</small>
-              <small v-else-if="!state.availableTabs"
-                >ホストで mdeck を起動してください</small
-              >
-              <small v-else-if="!state.availableTabs.length"
-                >割り当て可能なタブがありません</small
-              >
             </div>
+            <div
+              v-if="state.availableTabs?.length"
+              class="tabList"
+              role="radiogroup"
+              aria-label="既存タブ"
+              :aria-busy="listing"
+            >
+              <label v-for="t in state.availableTabs" :key="t.id">
+                <input
+                  type="radio"
+                  name="tab"
+                  v-model="tabId"
+                  :value="t.id"
+                  :disabled="busy || listing"
+                />
+                <span
+                  ><strong>{{ t.name }}</strong>
+                  <small
+                    >{{
+                      t.agent === "claude"
+                        ? "Claude Code"
+                        : t.agent === "codex"
+                          ? "Codex"
+                          : t.agent
+                    }}{{ t.id === tabVersion ? " · 割り当て中" : "" }}</small
+                  ></span
+                >
+                <small class="tabState">{{
+                  tabStates[t.state] ?? "状態不明"
+                }}</small>
+              </label>
+            </div>
+            <p v-else-if="!listing" role="status">
+              {{
+                state.availableTabs
+                  ? "割り当て可能なタブがありません。"
+                  : "ホストで mdeck を起動してください。"
+              }}
+            </p>
           </template>
+          <p v-else-if="tabMode === 'none'">
+            {{
+              state.binding
+                ? "「" +
+                  state.binding.name +
+                  "」を閉じずに割り当てを解除します。"
+                : "現在、タブは割り当てられていません。"
+            }}
+          </p>
           <template v-if="tabMode === 'new'">
             <label
               >タブ名<input required maxlength="32" v-model="tabName"
@@ -607,11 +697,22 @@ onMounted(async () => {
               にあるフォルダを指定してください。空欄ならホームで起動します。新規タブの自動承認はオンです。</small
             >
           </template>
-          <p v-if="state.binding">
-            割り当ての変更で、承認待ちのタブ依頼は取り消されます。
+          <p
+            class="warning"
+            v-if="
+              state.binding &&
+              tabChanged &&
+              pending.some(
+                (c) =>
+                  c.kind === 'dispatch' ||
+                  (c.kind === 'operation' && c.prompt.startsWith('mdeck_')),
+              )
+            "
+          >
+            変更すると、承認待ちのタブ依頼は取り消されます。
           </p>
           <div role="alert" v-if="error">{{ error }}</div>
-          <div class="row">
+          <div class="row actions">
             <button
               type="button"
               class="cancel"
@@ -626,7 +727,8 @@ onMounted(async () => {
                 busy ||
                 state.running ||
                 (tabMode === 'existing'
-                  ? !tabId ||
+                  ? listing ||
+                    !tabId ||
                     tabId === tabVersion ||
                     !state.availableTabs?.some((t) => t.id === tabId)
                   : tabMode === 'none'
@@ -676,7 +778,7 @@ onMounted(async () => {
           placeholder="例　ゲーム開発の相談役。普段は気軽に話して、実装の相談では結論から答えてください。"
         ></textarea>
         <small
-          >「今後はこう話して。自分のプロンプトに保存して」と頼むと、本人も編集できます。</small
+          >「この話し方をプロンプトに保存して」と本人に頼むこともできます。</small
         >
         <div role="alert" v-if="promptVersion !== state.agentPrompt.version">
           別の変更が保存されました。<button @click="editPrompt">
@@ -684,7 +786,7 @@ onMounted(async () => {
           </button>
         </div>
         <div role="alert" v-else-if="promptError">{{ promptError }}</div>
-        <div class="row">
+        <div class="row actions">
           <button
             v-if="state.agentPrompt.previous !== undefined"
             :disabled="busy"
@@ -795,26 +897,28 @@ onMounted(async () => {
       <section v-else-if="page === 'usage'" class="panel">
         <h2>利用額</h2>
         <p>概算・予約分を含む　日額上限 $3 ／ 月額上限 $70</p>
-        <table>
-          <thead>
-            <tr>
-              <th>担当 / モデル</th>
-              <th>今日</th>
-              <th>今月</th>
-              <th>月間トークン</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="u in state.usage" :key="u.bot + u.model">
-              <td>
-                {{ u.bot }}<br /><small>{{ u.model }}</small>
-              </td>
-              <td>${{ (u.day / 1e6).toFixed(4) }}</td>
-              <td>${{ (u.month / 1e6).toFixed(4) }}</td>
-              <td>{{ u.tokens }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <div class="tableWrap">
+          <table>
+            <thead>
+              <tr>
+                <th>担当 / モデル</th>
+                <th>今日</th>
+                <th>今月</th>
+                <th>月間トークン</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="u in state.usage" :key="u.bot + u.model">
+                <td>
+                  {{ u.bot }}<br /><small>{{ u.model }}</small>
+                </td>
+                <td>${{ (u.day / 1e6).toFixed(4) }}</td>
+                <td>${{ (u.month / 1e6).toFixed(4) }}</td>
+                <td>{{ u.tokens }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
         <p v-if="!state.calls">今月の利用はありません</p>
       </section>
       <template v-else>
@@ -892,6 +996,7 @@ onMounted(async () => {
             ></textarea>
             <div>
               <button
+                aria-label="添付"
                 class="attach"
                 :disabled="!!replyId"
                 type="button"
@@ -928,573 +1033,4 @@ onMounted(async () => {
   </div>
   <div class="gate" v-else>{{ error || "MornBot を起動中…" }}</div>
 </template>
-<style lang="scss">
-$gap: 8px;
-$panel: 16px;
-$edge: 24px;
-$section: 32px;
-$ink: #212737;
-$muted: #646c7e;
-$accent: #5344c7;
-$line: #e3e5ed;
-* {
-  box-sizing: border-box;
-}
-body,
-input,
-button,
-textarea {
-  font:
-    14px "Noto Sans JP Variable",
-    system-ui;
-  color: $ink;
-}
-.shell {
-  display: grid;
-  grid-template-columns: 236px 1fr;
-  height: 100vh;
-}
-aside,
-main,
-nav,
-section {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-}
-aside {
-  background: #f5f6fa;
-  border-right: 1px solid $line;
-  padding: $panel;
-}
-button,
-label,
-h2,
-header,
-footer div,
-.editor div,
-.status {
-  display: flex;
-  align-items: center;
-  gap: $gap;
-}
-button {
-  background: transparent;
-  border: 0;
-  border-radius: 10px;
-  padding: 0 12px;
-  min-height: 38px;
-  cursor: pointer;
-  transition: background 0.15s;
-  &:hover:enabled {
-    background: #e3e5ef;
-  }
-  &:disabled {
-    opacity: 0.55;
-    cursor: default;
-  }
-}
-button:focus-visible,
-label:focus-within,
-.editor:focus-within {
-  outline: 2px solid $accent;
-}
-h2 {
-  margin: $gap 0 $edge;
-  font-size: 21px;
-  letter-spacing: -0.7px;
-}
-h2 svg,
-article svg {
-  color: $accent;
-}
-label,
-.editor,
-article button {
-  background: white;
-  border: 1px solid $line;
-  border-radius: 10px;
-  padding: 0 12px;
-}
-label {
-  height: 38px;
-  color: $muted;
-}
-input,
-textarea {
-  border: 0;
-  outline: none;
-  min-width: 0;
-  flex: 1;
-}
-h4,
-small,
-footer,
-.status {
-  font-size: 12px;
-  color: $muted;
-}
-h4 {
-  margin: $edge $gap $gap;
-  span {
-    float: right;
-  }
-}
-nav,
-section {
-  flex: 1;
-  overflow: auto;
-  gap: $gap;
-}
-nav span,
-header b {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.active {
-  color: $accent;
-  background: #e7e5ff;
-  font-weight: 600;
-}
-footer {
-  border-top: 1px solid $line;
-  margin-top: $panel;
-  padding: $edge $gap $gap;
-  strong {
-    display: inline-block;
-    font-size: 18px;
-    color: $ink;
-    margin-top: $gap;
-  }
-}
-progress {
-  display: block;
-  width: 100%;
-  height: 6px;
-  margin: $gap 0;
-  accent-color: $accent;
-}
-header {
-  border-bottom: 1px solid $line;
-  padding: 0 $edge;
-  min-height: 68px;
-  small,
-  .status {
-    white-space: nowrap;
-  }
-}
-.status {
-  margin-left: auto;
-}
-section {
-  padding: $edge;
-}
-article {
-  text-align: center;
-  margin: auto;
-  overflow-wrap: anywhere;
-  h1 {
-    margin: $gap 0;
-    font-size: 28px;
-  }
-  p {
-    color: $muted;
-    margin: $gap 0 $edge;
-  }
-  button {
-    display: inline-flex;
-    margin: 4px;
-    font-size: 13px;
-  }
-}
-.message,
-form {
-  width: min(100%, 800px);
-  margin: 0 auto;
-  padding: 0 $edge;
-  overflow-wrap: anywhere;
-}
-.message p {
-  white-space: pre-wrap;
-  line-height: 1.8;
-  margin: $gap 0;
-}
-.user {
-  text-align: right;
-  p {
-    background: #f0efff;
-    padding: $panel;
-    border-radius: 14px;
-    text-align: left;
-    width: fit-content;
-    margin-left: auto;
-  }
-}
-form {
-  padding-bottom: $section;
-}
-.editor {
-  padding: $panel;
-  border-radius: 18px;
-  box-shadow: 0 4px 22px #2623540b;
-  textarea {
-    width: 100%;
-    resize: none;
-    height: 64px;
-    line-height: 1.6;
-  }
-  div {
-    justify-content: space-between;
-  }
-  button {
-    background: $accent;
-    color: white;
-    border-radius: 50%;
-    width: 38px;
-    padding: 0;
-    justify-content: center;
-    &:hover:enabled {
-      background: #392e90;
-    }
-  }
-}
-[role="alert"] {
-  color: #ac3026;
-  margin-bottom: $gap;
-}
-@media (max-width: 860px) {
-  header small {
-    display: none;
-  }
-}
-.tabButton span {
-  max-width: 14ch;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-.promptDialog {
-  form {
-    padding: 0;
-  }
-  label {
-    margin: $panel 0;
-    gap: $panel;
-    &:focus-within {
-      outline: 2px solid $accent;
-    }
-  }
-  select {
-    flex: 1;
-    min-width: 0;
-  }
-  width: min(560px, 94vw);
-  padding: $edge;
-  color: $ink;
-  border: none;
-  border-radius: $panel;
-  overflow-wrap: anywhere;
-  &::backdrop {
-    background: rgba($ink, 0.35);
-  }
-  h2 {
-    margin: 0;
-  }
-  .promptMeta {
-    display: flex;
-    justify-content: space-between;
-  }
-  textarea {
-    margin: $gap 0;
-    width: 100%;
-    display: block;
-    height: clamp(130px, 32vh, 300px);
-    padding: $panel;
-    line-height: 1.7;
-    border: 1px solid $line;
-    border-radius: $gap;
-    resize: vertical;
-  }
-  textarea:focus-visible {
-    outline: 2px solid $accent;
-  }
-  .row {
-    margin: $panel 0 0;
-  }
-  .cancel {
-    margin-left: auto;
-  }
-  .primary {
-    background: $accent;
-    color: white;
-    &:hover:enabled {
-      background: #4032a9;
-    }
-  }
-  [role="alert"] {
-    margin-top: $gap;
-  }
-}
-header b {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-@media (max-width: 860px) {
-  .promptButton span {
-    display: none;
-  }
-}
-@media (max-width: 540px) {
-  header button {
-    padding: 0 $gap;
-  }
-  header .status {
-    gap: 0;
-  }
-  .promptDialog {
-    padding: $panel;
-  }
-}
-.key {
-  width: 100%;
-  label {
-    flex: 1;
-    min-width: 200px;
-  }
-}
-.key label:focus-within,
-.gate label:focus-within {
-  outline: 2px solid $accent;
-}
-.gate {
-  padding: $edge;
-  text-align: center;
-  height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: $panel;
-}
-.compact {
-  display: none;
-}
-.panel,
-.row,
-.gate {
-  button {
-    background: #f1effe;
-    color: $accent;
-    &:hover:enabled {
-      background: #dfdbfa;
-    }
-  }
-}
-.gate .primary,
-.choices .primary {
-  background: $accent;
-  color: white;
-  &:hover:enabled {
-    background: #4032a9;
-  }
-}
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: $gap;
-  margin: $gap 0;
-}
-.panel {
-  padding: $section;
-  align-items: flex-start;
-  label {
-    width: 100%;
-  }
-  h3 {
-    margin: $panel 0 0;
-  }
-}
-.thread {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  width: min(100%, 800px);
-  min-height: 100%;
-  margin: 0 auto;
-  gap: $panel;
-  overflow-wrap: anywhere;
-}
-.byline,
-.replying {
-  display: flex;
-  align-items: center;
-  gap: $gap;
-}
-.byline {
-  font-size: 13px;
-  button {
-    color: $muted;
-    justify-content: center;
-    min-width: 40px;
-    padding: 0;
-  }
-}
-.user .byline {
-  justify-content: flex-end;
-}
-.promptText,
-.archive p {
-  white-space: pre-wrap;
-  line-height: 1.75;
-}
-.archive summary {
-  cursor: pointer;
-  color: $muted;
-}
-.question {
-  background: #f8f8fc;
-  padding: $panel $edge;
-  border-radius: 14px;
-}
-.choices {
-  margin: $panel 0 0;
-  button {
-    min-height: 44px;
-    overflow-wrap: anywhere;
-  }
-}
-.replying {
-  min-width: 0;
-  flex: 1;
-  color: $accent;
-  svg,
-  button {
-    flex: none;
-  }
-  span {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-}
-.composeTools .pending {
-  margin-left: auto;
-}
-
-i {
-  margin-left: auto;
-  color: $accent;
-}
-header b {
-  min-width: 40px;
-}
-footer {
-  cursor: pointer;
-}
-footer button {
-  padding: 0;
-}
-select {
-  font: inherit;
-  color: $accent;
-  border: 0;
-  background: #f5f4ff;
-  border-radius: 10px;
-  padding: $gap;
-}
-.editor .attach {
-  background: #eeeafd;
-  color: $accent;
-  &:hover:enabled {
-    background: #d9d6ee;
-  }
-}
-.body {
-  line-height: 1.65;
-  text-align: left;
-  pre {
-    padding: $panel;
-    background: #f4f5fa;
-    overflow: auto;
-  }
-  p {
-    white-space: normal;
-  }
-}
-table {
-  width: 100%;
-  text-align: left;
-}
-td,
-th {
-  padding: $gap;
-  border-bottom: 1px solid $line;
-}
-[role="alert"] {
-  margin: $gap $edge;
-}
-.shell {
-  height: 100dvh;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right)
-    env(safe-area-inset-bottom) env(safe-area-inset-left);
-}
-@media (max-width: 760px) {
-  .shell {
-    display: flex;
-  }
-  main {
-    flex: 1;
-  }
-  .compact {
-    display: flex;
-  }
-  aside {
-    display: none;
-    &.shown {
-      display: flex;
-      position: absolute;
-      inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
-      z-index: 5;
-    }
-  }
-  header,
-  .panel,
-  section,
-  form {
-    padding: $gap;
-  }
-  header {
-    gap: 4px;
-    min-height: 54px;
-  }
-  button {
-    min-height: 44px;
-  }
-  textarea,
-  input {
-    font-size: 16px;
-  }
-  form {
-    padding-bottom: $gap;
-  }
-  .editor {
-    padding: $gap;
-  }
-  .editor textarea {
-    height: 52px;
-  }
-  .message {
-    padding: $gap;
-  }
-  .status {
-    font-size: 11px;
-  }
-  article button {
-    min-height: 44px;
-  }
-}
-</style>
+<style lang="scss" src="./style.scss"></style>
