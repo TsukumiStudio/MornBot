@@ -7,5 +7,5 @@ export default defineConfig({
       rollupOptions: { output: { format: "cjs", entryFileNames: "index.cjs" } },
     },
   },
-  renderer: { plugins: [vue()] },
+  renderer: { publicDir: "public", base: "./", plugins: [vue()] },
 });

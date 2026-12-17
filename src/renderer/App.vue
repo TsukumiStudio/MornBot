@@ -4,15 +4,43 @@ import {
   ArrowUp,
   Search,
   RefreshCw,
-  Monitor,
   MessagesSquare,
   Wallet,
   Plus,
-  Orbit,
   Check,
   Copy,
+  Settings,
+  Menu,
+  Square,
+  ChevronLeft,
+  MessageCircleQuestion,
+  Paperclip,
 } from "@lucide/vue";
-import type { Snapshot } from "../api";
+import { Haptics } from "@capacitor/haptics";
+import { Share } from "@capacitor/share";
+import MarkdownIt from "markdown-it";
+import DOMPurify from "dompurify";
+import type { Snapshot, Action } from "../api";
+import {
+  api,
+  client,
+  connected,
+  host,
+  code,
+  connect,
+  mobile,
+  unlock,
+  locked,
+  offline,
+  cached,
+  switchMode,
+} from "./client";
+const md = new MarkdownIt({ html: false, breaks: true }).disable([
+  "image",
+  "link",
+  "autolink",
+]);
+const render = (text: string) => DOMPurify.sanitize(md.render(text));
 const state = ref<Snapshot>(),
   bot = ref("MornBot"),
   query = ref(""),
@@ -21,6 +49,17 @@ const state = ref<Snapshot>(),
   busy = ref(false),
   log = ref<HTMLElement>(),
   copied = ref(-1);
+const page = ref("chat"),
+  menu = ref(false),
+  mode = ref("default"),
+  fresh = ref(false),
+  cron = ref("0 8,20 * * *"),
+  task = ref(""),
+  custom = ref<Record<number, string>>({}),
+  file = ref<HTMLInputElement>();
+const pending = computed(
+  () => state.value?.cards.filter((c) => !c.answer) ?? [],
+);
 const visible = computed(() =>
   state.value?.bots.filter((b) =>
     b.toLowerCase().includes(query.value.toLowerCase()),
@@ -29,27 +68,52 @@ const visible = computed(() =>
 const drafts = new Map<string, string>();
 let generation = 0;
 async function load(name = bot.value, owners = false) {
+  if (!connected.value || locked.value) return;
   const id = ++generation;
-  const result = await window.morn.load(name, owners);
-  if (id !== generation) return;
-  if (name !== bot.value) {
-    drafts.set(bot.value, draft.value);
-    draft.value = drafts.get(name) ?? "";
-    error.value = "";
-    bot.value = name;
-    copied.value = -1;
+  try {
+    const result = await api.load(name, owners);
+    if (id !== generation) return;
+    const move =
+      name !== bot.value ||
+      result.messages.at(-1)?.time !== state.value?.messages.at(-1)?.time;
+    if (name !== bot.value) {
+      drafts.set(bot.value, draft.value);
+      draft.value = drafts.get(name) ?? "";
+      error.value = "";
+      bot.value = name;
+      copied.value = -1;
+      fresh.value = false;
+      mode.value = "default";
+      task.value = "";
+    }
+    state.value = result;
+    await nextTick();
+    if (log.value && move) log.value.scrollTop = log.value.scrollHeight;
+  } catch {
+    error.value = "接続を確認してください";
   }
-  state.value = result;
-  await nextTick();
-  if (log.value) log.value.scrollTop = log.value.scrollHeight;
 }
-async function send() {
-  if (busy.value || !draft.value.trim()) return;
+function reload() {
+  location.reload();
+}
+function open(b: string) {
+  menu.value = false;
+  page.value = "chat";
+  load(b);
+}
+async function act(a: Action, clear = false) {
+  if (busy.value || offline.value) return;
   busy.value = true;
   error.value = "";
   try {
-    error.value = await window.morn.send(bot.value, draft.value);
-    if (!error.value) draft.value = "";
+    error.value = await api.act(bot.value, a);
+    if (!error.value) {
+      if (clear) {
+        draft.value = "";
+      }
+      if (a.kind === "upsert_routine") task.value = "";
+      if (mobile) void Haptics.selectionChanged();
+    }
     await load();
   } catch {
     error.value = "接続を確認してください";
@@ -57,16 +121,90 @@ async function send() {
     busy.value = false;
   }
 }
+function send() {
+  if (!draft.value.trim() || state.value?.paused) return;
+  act(
+    {
+      kind: mode.value === "deck" ? "dispatch" : "chat",
+      text: draft.value,
+      fresh: fresh.value,
+      mode: mode.value,
+    },
+    true,
+  );
+}
 async function copy(text: string, i: number) {
-  await navigator.clipboard.writeText(text);
+  if (mobile) await Share.share({ text });
+  else await navigator.clipboard.writeText(text);
   copied.value = i;
 }
-onMounted(() => load());
+async function attach(f?: File) {
+  if (!f) return;
+  if (f.size > 3800 || !/(text\/|json)/.test(f.type)) {
+    error.value = "添付は 3.8 KB 以下のテキストに対応しています";
+    return;
+  }
+  const text = await f.text();
+  if (draft.value.length + text.length > 4000) {
+    error.value = "本文と合わせて 4,000 文字以内にしてください";
+    return;
+  }
+  draft.value += text;
+}
+onMounted(async () => {
+  if (mobile) {
+    await unlock();
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) locked.value = true;
+      else void unlock();
+    });
+  }
+  let timer: ReturnType<typeof setTimeout>;
+  api.changed(() => {
+    clearTimeout(timer);
+    timer = setTimeout(() => load(), 130);
+  });
+  await load();
+});
 </script>
 <template>
-  <div class="shell" v-if="state">
-    <aside>
-      <h2><Orbit :size="28" /> MornBot</h2>
+  <div class="gate" v-if="locked">
+    <button @click="unlock">ロックを解除</button>
+  </div>
+  <div class="gate" v-else-if="!connected">
+    <img :src="'./icon.png'" width="76" />
+    <h1>MornBot</h1>
+    <label
+      ><input
+        placeholder="Mac の Tailscale IPv4"
+        v-model="host"
+        @keydown.enter="connect"
+    /></label>
+    <button class="primary" @click="connect">Mac に接続</button>
+    <p>{{ code }}</p>
+    <button
+      v-if="cached()"
+      @click="
+        offline = true;
+        connected = true;
+        load();
+      "
+    >
+      保存した履歴を読む
+    </button>
+    <button v-if="!mobile" @click="switchMode">ホストに戻る</button>
+  </div>
+  <div
+    v-else-if="state"
+    class="shell"
+    @dragover.prevent
+    @drop.prevent="attach($event.dataTransfer?.files[0])"
+  >
+    <aside :class="{ shown: menu }">
+      <h2>
+        <img :src="'./icon.png'" width="30" /> MornBot
+        <button class="compact" @click="menu = false"><ChevronLeft /></button>
+      </h2>
       <label
         ><Search :size="17" /><input v-model="query" placeholder="ボットを検索"
       /></label>
@@ -79,18 +217,44 @@ onMounted(() => load());
           :key="b"
           :disabled="busy"
           :class="{ active: bot === b }"
-          @click="load(b)"
+          @click="open(b)"
         >
-          <MessagesSquare :size="17" /><span>{{ b }}</span>
+          <MessagesSquare :size="17" /><span>{{ b }}</span
+          ><i v-if="state.pending.includes(b)">?</i>
         </button>
         <small v-if="!visible?.length">該当するボットがありません</small>
       </nav>
-      <button :disabled="busy || state.tabs === null" @click="load(bot, true)">
+      <button
+        v-if="!client"
+        :disabled="busy || state.tabs === null"
+        @click="load(bot, true)"
+      >
         <Plus :size="17" />mdeck の担当を追加
       </button>
-      <footer>
-        <div><Wallet :size="16" />今月の利用額</div>
-        <strong>${{ (state.month / 1e6).toFixed(4) }}</strong> / $70
+      <button
+        @click="
+          page = 'questions';
+          menu = false;
+        "
+      >
+        <MessageCircleQuestion :size="17" />質問　{{ state.pending.length }}
+      </button>
+      <button
+        @click="
+          page = 'settings';
+          menu = false;
+        "
+      >
+        <Settings :size="17" />設定・定時処理
+      </button>
+      <footer
+        @click="
+          page = 'usage';
+          menu = false;
+        "
+      >
+        <button><Wallet :size="16" />今月の利用額</button
+        ><strong>${{ (state.month / 1e6).toFixed(4) }}</strong> / $70
         <progress :value="state.month" max="70000000" />{{
           state.calls
         }}
@@ -99,84 +263,281 @@ onMounted(() => load());
     </aside>
     <main>
       <header>
-        <b>{{ bot }}</b
-        ><small>Gemini 3.5 Flash-Lite</small>
+        <button class="compact" @click="menu = true"><Menu /></button
+        ><button v-if="page !== 'chat'" @click="page = 'chat'">
+          <ChevronLeft :size="18" />戻る</button
+        ><b>{{ bot }}</b>
         <div class="status">
-          <Monitor :size="16" />mdeck
           {{
-            state.tabs === null ? "未接続" : state.tabs + " タブ · 読み取り専用"
+            offline
+              ? "オフライン"
+              : state.paused
+                ? "推論停止中"
+                : state.running
+                  ? "作業中"
+                  : state.connected
+                    ? "担当タブ接続済み"
+                    : state.tabs === null
+                      ? "mdeck 未接続"
+                      : "mdeck " + state.tabs + " タブ"
           }}
         </div>
-        <button title="更新" :disabled="busy" @click="load()">
+        <button
+          v-if="state.running"
+          :disabled="busy"
+          @click="act({ kind: 'stop' })"
+        >
+          <Square :size="15" />停止
+        </button>
+        <button v-if="!offline" title="更新" :disabled="busy" @click="load()">
           <RefreshCw :size="16" />
         </button>
       </header>
-      <section ref="log">
-        <article v-if="!state.messages.length">
-          <Orbit :size="56" :stroke-width="1.45" />
-          <h1>{{ bot }}</h1>
-          <p>どんな作業を依頼しますか？</p>
-          <button
-            v-for="s in [
-              '依頼文をまとめる',
-              '作業の優先順位を決める',
-              '確認事項を洗い出す',
-            ]"
-            :key="s"
-            :disabled="busy"
-            @click="draft = s + '\n' + draft"
-          >
-            {{ s }}
+      <div v-if="error" role="alert">{{ error }}</div>
+      <section v-if="page === 'settings'" class="panel">
+        <h2>設定</h2>
+        <div class="row">
+          <button @click="act({ kind: 'pause' })">
+            {{ state.paused ? "推論を再開" : "全 bot の推論を停止" }}
           </button>
-        </article>
-        <div
-          class="message"
-          v-for="(m, i) in state.messages"
-          :key="i"
-          :class="m.role"
-        >
-          <small
-            >{{ m.role === "user" ? "自分" : bot }}　{{
-              new Date(m.time).toLocaleString("ja-JP")
-            }}</small
-          >
-          <p>{{ m.text }}</p>
-          <button title="コピー" @click="copy(m.text, i)">
-            <component :is="copied === i ? Check : Copy" :size="15" />
-          </button>
+          <button v-if="client" @click="reload()">切断</button>
         </div>
-      </section>
-      <form @submit.prevent="send">
-        <div v-if="error || !state.key" role="alert">
-          {{ error || "Gemini API キーが未設定です" }}
-        </div>
-        <div class="editor">
-          <textarea
-            v-model="draft"
-            :disabled="busy"
-            maxlength="4000"
-            placeholder="メッセージを入力"
-            @keydown.meta.enter.prevent="send"
-            @keydown.ctrl.enter.prevent="send"
-          ></textarea>
-          <div>
-            <small>{{
-              busy
-                ? "応答を待っています…"
-                : "Enter で改行　⌘ / Ctrl + Enter で送信"
-            }}</small
-            ><button
-              type="submit"
-              aria-label="送信"
-              :disabled="busy || !draft.trim() || !state.key"
-            >
-              <ArrowUp :size="21" />
+        <template v-if="!client">
+          <p>
+            {{
+              state.key
+                ? "Gemini API キーを検出"
+                : "Gemini API キーが未設定です"
+            }}
+            · {{ state.enabled ? "有効" : "無効" }} · {{ state.model }}
+          </p>
+          <div class="row">
+            <button @click="act({ kind: 'enable' })">有料 API を有効化</button
+            ><button @click="act({ kind: 'disable' })">無効化</button
+            ><button @click="act({ kind: 'reload' })">bot 定義を再読込</button>
+          </div>
+          <h3>ホスト</h3>
+          <p v-if="state.address">接続先　{{ state.address }}</p>
+          <div class="row">
+            <button @click="act({ kind: 'remote' })">
+              {{
+                state.remote ? "端末の接続を終了" : "Tailscale で接続受付"
+              }}</button
+            ><button @click="switchMode">別の Mac に接続</button
+            ><button @click="act({ kind: 'login' })">
+              自動起動を{{ state.login ? "解除" : "有効化" }}
             </button>
           </div>
+          <h3>担当タブ</h3>
+          <div class="row">
+            <button v-if="state.connected" @click="act({ kind: 'hook' })">
+              完了・質問通知を登録</button
+            ><button v-else @click="act({ kind: 'mdeck_open_tab' })">
+              定義から作成（自動承認あり）</button
+            ><button v-if="state.running" @click="act({ kind: 'release' })">
+              作業を止めずに追跡解除
+            </button>
+          </div>
+          <h3>定時処理（日本時間）</h3>
+          <label><input v-model="cron" placeholder="cron" /></label
+          ><label
+            ><input v-model="task" placeholder="報告内容" maxlength="1000"
+          /></label>
+          <button
+            :disabled="!task.trim() || busy"
+            @click="act({ kind: 'upsert_routine', text: task, cron })"
+          >
+            追加
+          </button>
+          <div class="row" v-for="r in state.routines" :key="r.id">
+            {{ r.cron }}　{{ r.prompt }}
+            <button
+              @click="
+                act(
+                  r.paused
+                    ? {
+                        kind: 'upsert_routine',
+                        id: r.id,
+                        cron: r.cron,
+                        text: r.prompt,
+                      }
+                    : { kind: 'pause_routine', id: r.id },
+                )
+              "
+            >
+              {{ r.paused ? "再開" : "休止" }}
+            </button>
+            <button @click="act({ kind: 'delete_routine', id: r.id })">
+              削除
+            </button>
+          </div>
+        </template>
+      </section>
+      <section v-else-if="page === 'usage'" class="panel">
+        <h2>利用額</h2>
+        <p>概算・予約分を含む　日額上限 $3 ／ 月額上限 $70</p>
+        <table>
+          <thead>
+            <tr>
+              <th>担当 / モデル</th>
+              <th>今日</th>
+              <th>今月</th>
+              <th>月間トークン</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="u in state.usage">
+              <td>
+                {{ u.bot }}<br /><small>{{ u.model }}</small>
+              </td>
+              <td>${{ (u.day / 1e6).toFixed(4) }}</td>
+              <td>${{ (u.month / 1e6).toFixed(4) }}</td>
+              <td>{{ u.tokens }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-if="!state.calls">今月の利用はありません</p>
+      </section>
+      <section v-else-if="page === 'questions'" class="panel">
+        <h2>質問</h2>
+        <div class="row">
+          <button v-for="b in state.pending" @click="load(b)">{{ b }}</button>
         </div>
-      </form>
+        <div v-if="!state.cards.length">この担当への質問はありません</div>
+        <div v-for="c in state.cards" :key="c.id" class="card">
+          <strong>{{ c.prompt }}</strong>
+          <p v-if="c.answer">回答済み　{{ c.answer }}</p>
+          <template v-else
+            ><div class="row">
+              <button
+                v-for="(o, n) in c.options"
+                :disabled="busy || offline"
+                @click="act({ kind: 'answer', id: c.id, n })"
+              >
+                {{ o }}
+              </button>
+            </div>
+            <label
+              ><input v-model="custom[c.id]" placeholder="自由記述" /><button
+                :disabled="!custom[c.id] || busy || offline"
+                @click="
+                  act({ kind: 'answer', id: c.id, n: -1, text: custom[c.id] })
+                "
+              >
+                回答
+              </button></label
+            ></template
+          >
+        </div>
+      </section>
+      <template v-else>
+        <button
+          class="notice"
+          v-if="pending.length"
+          @click="page = 'questions'"
+        >
+          未回答 {{ pending.length }} 件　{{ pending[0].prompt.slice(0, 55) }}
+        </button>
+        <section ref="log">
+          <article v-if="!state.messages.length">
+            <img :src="'./icon.png'" width="68" />
+            <h1>{{ bot }}</h1>
+            <p>どんな作業を依頼しますか？</p>
+            <button
+              v-for="s in [
+                '依頼文をまとめる',
+                '作業の優先順位を決める',
+                '確認事項を洗い出す',
+              ]"
+              :key="s"
+              :disabled="busy"
+              @click="draft = s + '\n' + draft"
+            >
+              {{ s }}
+            </button>
+          </article>
+          <div
+            class="message"
+            v-for="(m, i) in state.messages"
+            :key="i"
+            :class="m.role"
+          >
+            <small
+              >{{ m.role === "user" ? "自分" : bot }}　{{
+                new Date(m.time).toLocaleString("ja-JP")
+              }}</small
+            >
+            <div class="body" v-html="render(m.text)"></div>
+            <button title="コピー・共有" @click="copy(m.text, i)">
+              <component :is="copied === i ? Check : Copy" :size="15" />
+            </button>
+          </div>
+        </section>
+        <form v-if="!offline" @submit.prevent="send">
+          <div class="row">
+            <select v-model="mode">
+              <option value="default">
+                {{ state.model.replace("gemini-", "") }}
+              </option>
+              <option value="pro">4 Hydrogen</option>
+              <option value="flex">Flex</option>
+              <option value="batch">Batch</option>
+              <option v-if="state.connected" value="deck">
+                mdeck へ直接依頼
+              </option>
+            </select>
+            <label v-if="mode === 'deck'"
+              ><input type="checkbox" v-model="fresh" />別件として初期化</label
+            >
+          </div>
+          <div class="editor">
+            <textarea
+              v-model="draft"
+              :disabled="busy"
+              maxlength="4000"
+              placeholder="メッセージを入力"
+              @keydown.meta.enter.prevent="send"
+              @keydown.ctrl.enter.prevent="send"
+            ></textarea>
+            <div>
+              <button
+                class="attach"
+                type="button"
+                title="テキストを添付"
+                @click="file?.click()"
+              >
+                <Paperclip :size="17" /></button
+              ><input
+                hidden
+                type="file"
+                ref="file"
+                @change="attach(file?.files?.[0])"
+              /><small>{{
+                busy
+                  ? "処理中…"
+                  : mode === "deck"
+                    ? "担当タブへ直接送信"
+                    : "⌘ / Ctrl + Enter で送信"
+              }}</small
+              ><button
+                type="submit"
+                aria-label="送信"
+                :disabled="
+                  busy ||
+                  !draft.trim() ||
+                  state.paused ||
+                  (mode !== 'deck' && !state.key)
+                "
+              >
+                <ArrowUp :size="21" />
+              </button>
+            </div>
+          </div>
+        </form>
+      </template>
     </main>
   </div>
+  <div class="gate" v-else>{{ error || "MornBot を起動中…" }}</div>
 </template>
 <style lang="scss">
 $gap: 8px;
@@ -194,7 +555,9 @@ body,
 input,
 button,
 textarea {
-  font: 14px system-ui;
+  font:
+    14px "Noto Sans JP Variable",
+    system-ui;
   color: $ink;
 }
 .shell {
@@ -418,6 +781,174 @@ form {
 @media (max-width: 860px) {
   header small {
     display: none;
+  }
+}
+.gate {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: $panel;
+}
+.compact {
+  display: none;
+}
+.panel,
+.row,
+.card,
+.gate {
+  button {
+    background: #f1effe;
+    color: $accent;
+    &:hover:enabled {
+      background: #dfdbfa;
+    }
+  }
+}
+.gate .primary,
+.notice {
+  background: $accent;
+  color: white;
+  &:hover:enabled {
+    background: #4032a9;
+  }
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $gap;
+  margin: $gap 0;
+}
+.panel {
+  padding: $section;
+  align-items: flex-start;
+  label {
+    width: 100%;
+  }
+  h3 {
+    margin: $panel 0 0;
+  }
+}
+.card {
+  width: 100%;
+  padding: $panel;
+  background: #f8f8fc;
+  border-radius: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+i {
+  margin-left: auto;
+  color: $accent;
+}
+header b {
+  min-width: 40px;
+}
+footer {
+  cursor: pointer;
+}
+footer button {
+  padding: 0;
+}
+select {
+  font: inherit;
+  color: $accent;
+  border: 0;
+  background: #f5f4ff;
+  border-radius: 10px;
+  padding: $gap;
+}
+.editor .attach {
+  background: #eeeafd;
+  color: $accent;
+  &:hover:enabled {
+    background: #d9d6ee;
+  }
+}
+.body {
+  line-height: 1.65;
+  text-align: left;
+  pre {
+    padding: $panel;
+    background: #f4f5fa;
+    overflow: auto;
+  }
+  p {
+    white-space: normal;
+  }
+}
+table {
+  width: 100%;
+  text-align: left;
+}
+td,
+th {
+  padding: $gap;
+  border-bottom: 1px solid $line;
+}
+[role="alert"] {
+  margin: $gap $edge;
+}
+.shell {
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+@media (max-width: 760px) {
+  .shell {
+    display: flex;
+  }
+  main {
+    flex: 1;
+  }
+  .compact {
+    display: flex;
+  }
+  aside {
+    display: none;
+    &.shown {
+      display: flex;
+      position: absolute;
+      inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+      z-index: 5;
+    }
+  }
+  header,
+  .panel,
+  section,
+  form {
+    padding: $gap;
+  }
+  header {
+    gap: 4px;
+    min-height: 54px;
+  }
+  button {
+    min-height: 44px;
+  }
+  textarea,
+  input {
+    font-size: 16px;
+  }
+  form {
+    padding-bottom: $gap;
+  }
+  .editor {
+    padding: $gap;
+  }
+  .editor textarea {
+    height: 52px;
+  }
+  .message {
+    padding: $gap;
+  }
+  .status {
+    font-size: 11px;
+  }
+  article button {
+    min-height: 44px;
   }
 }
 </style>
